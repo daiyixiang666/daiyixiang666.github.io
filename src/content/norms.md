@@ -44,10 +44,12 @@ None of these numbers contradicts the others. They answer different questions ab
 
 A norm's **unit ball** is the set $B_p=\{x:\|x\|_p\leq1\}$. “Ball” includes its interior; the shape need not be round.
 
+<div class="widget" data-widget="vectorballs">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/vector-balls-mobile.svg" /><img src="/figures/vector-balls.svg" alt="The L1 unit ball is a diamond, the L2 ball a disk, and the L-infinity ball a square, all drawn on the same coordinate scale." width="1200" height="440" /></picture>
 <figcaption>Figure 1. Three definitions of a unit-sized vector. The axes use the same scale in all panels.</figcaption>
 </figure>
+</div>
 
 With an $L_1$ budget, spending more on one coordinate leaves less for the others. With an $L_2$ budget, coordinates also compete, but through their squares. With an $L_\infty$ budget, each coordinate can reach its bound independently.
 
@@ -105,10 +107,12 @@ $$
 
 As a Euclidean unit input moves around the circle, $Ax$ traces an ellipse.
 
+<div class="widget" data-widget="matrixmap">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/matrix-map-mobile.svg" /><img src="/figures/matrix-map.svg" alt="For A with rows (1,2) and (0,2), the input unit circle maps to an ellipse. A blue unit input direction maps to the ellipse's longest semiaxis, of length about 2.921." width="1100" height="490" loading="lazy" /></picture>
 <figcaption>Figure 2. Blue arrows show a most-amplified unit input and its output. The gray output arrow is the other principal semiaxis; the dashed circle has radius one.</figcaption>
 </figure>
+</div>
 
 The ellipse's semiaxis lengths are the **singular values** of $A$. To see why, write a singular value decomposition $A=U\Sigma V^\top$. The orthogonal factors $U$ and $V$ preserve Euclidean lengths; $\Sigma$ stretches orthogonal directions by the singular values. The largest possible stretch is therefore
 
@@ -143,10 +147,12 @@ $$
 \|A\|_F=\sqrt{a^2+b^2}.
 $$
 
+<div class="widget" data-widget="matrixslice">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/matrix-balls-mobile.svg" /><img src="/figures/matrix-balls.svg" alt="On the diagonal-matrix slice diag(a,b), the spectral unit ball is a square and the Frobenius unit ball is a disk. The identity matrix at (1,1) belongs to the square but lies outside the disk." width="1000" height="460" loading="lazy" /></picture>
 <figcaption>Figure 3. A slice of matrix space, not the full matrix ball. The marked point is the identity: spectral norm one, Frobenius norm square root of two.</figcaption>
 </figure>
+</div>
 
 The identity preserves the Euclidean length of every input, so its induced $L_2$ norm is one. But it has two unit entries, so its Frobenius norm is $\sqrt2$. More generally, $\|I_n\|_2=1$ while $\|I_n\|_F=\sqrt n$.
 

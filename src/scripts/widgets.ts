@@ -300,7 +300,238 @@ function mountSingular(root: HTMLElement) {
   draw();
 }
 
-const registry: Record<string, (root: HTMLElement) => void> = { steepest: mountSteepest, singular: mountSingular };
+/* ---------- Shared helpers for the Part 1 widgets ---------- */
+
+function setStats(readout: HTMLElement, rows: [string, string][]) {
+  readout.replaceChildren(...rows.map(([k, v]) => {
+    const div = htmlEl('div', 'w-stat');
+    htmlEl('span', 'w-stat-k', div, k);
+    htmlEl('span', 'w-stat-v', div, v);
+    return div;
+  }));
+}
+
+// A square plane in math units [-R, R]^2 with a unit grid and axes (y points up).
+function makePlane(fig: HTMLElement, R: number, axisLabels: [string, string]) {
+  const S = 100;
+  const svg = svgEl('svg', { viewBox: `${-R * S} ${-R * S} ${2 * R * S} ${2 * R * S}`, class: 'w-plot', role: 'img' }, fig);
+  for (let k = -Math.floor(R); k <= Math.floor(R); k++) {
+    if (k === 0) continue;
+    svgEl('line', { x1: k * S, y1: -R * S, x2: k * S, y2: R * S, stroke: GRID, 'stroke-width': 1 }, svg);
+    svgEl('line', { x1: -R * S, y1: k * S, x2: R * S, y2: k * S, stroke: GRID, 'stroke-width': 1 }, svg);
+  }
+  svgEl('line', { x1: -R * S, y1: 0, x2: R * S, y2: 0, stroke: GRAY, 'stroke-width': 1 }, svg);
+  svgEl('line', { x1: 0, y1: -R * S, x2: 0, y2: R * S, stroke: GRAY, 'stroke-width': 1 }, svg);
+  const xl = svgEl('text', { x: R * S - 12, y: -10, 'text-anchor': 'end', class: 'w-svg-label', fill: '#667080' }, svg);
+  xl.textContent = axisLabels[0];
+  const yl = svgEl('text', { x: 12, y: -R * S + 30, class: 'w-svg-label', fill: '#667080' }, svg);
+  yl.textContent = axisLabels[1];
+  const P = (v: Vec): Vec => [v[0] * S, -v[1] * S];
+  const toMath = (e: PointerEvent): Vec => {
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const m = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+    return [m.x / S, -m.y / S];
+  };
+  return { svg, P, toMath };
+}
+
+// Touch drags start only on the handle so the page can still scroll; a mouse can press anywhere.
+function onDrag(svg: SVGSVGElement, handle: Element, move: (e: PointerEvent) => void) {
+  let dragging = false;
+  svg.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' && e.target !== handle) return;
+    dragging = true;
+    svg.setPointerCapture(e.pointerId);
+    move(e);
+    e.preventDefault();
+  });
+  svg.addEventListener('pointermove', (e) => dragging && move(e));
+  const stop = () => (dragging = false);
+  svg.addEventListener('pointerup', stop);
+  svg.addEventListener('pointercancel', stop);
+}
+
+function setLine(line: SVGLineElement, a: Vec, b: Vec) {
+  line.setAttribute('x1', String(a[0]));
+  line.setAttribute('y1', String(a[1]));
+  line.setAttribute('x2', String(b[0]));
+  line.setAttribute('y2', String(b[1]));
+}
+
+function arrowMarker(svg: SVGSVGElement, color: string) {
+  const id = `w${++uid}`;
+  const defs = svg.querySelector('defs') ?? svgEl('defs', {}, svg);
+  const m = svgEl('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+  svgEl('path', { d: 'M0,0 L10,5 L0,10 z', fill: color }, m);
+  return `url(#${id})`;
+}
+
+/* ---------- Widget: where a point sits relative to several unit balls ---------- */
+
+type BallSpec = { ruler: 'l1' | 'l2' | 'linf'; name: string; formula: string };
+const NORM = { l1: (v: Vec) => Math.abs(v[0]) + Math.abs(v[1]), l2: (v: Vec) => Math.hypot(v[0], v[1]), linf: (v: Vec) => Math.max(Math.abs(v[0]), Math.abs(v[1])) };
+
+function mountBalls(root: HTMLElement, balls: BallSpec[], axis: [string, string], point: string, caption: string) {
+  let x: Vec = [1, 1];
+  root.replaceChildren();
+  const fig = htmlEl('figure', 'w-figure', root);
+  const { svg, P, toMath } = makePlane(fig, 2.4, axis);
+  const shapes = balls.map(({ ruler }) => ({
+    unit: svgEl('polygon', { fill: 'none', stroke: COLORS[ruler], 'stroke-width': 2.4, points: ballPoints(ruler, 1, [1, 1]).map((v) => P(v).join(',')).join(' ') }, svg),
+    level: svgEl('polygon', { fill: 'none', stroke: COLORS[ruler], 'stroke-width': 1.4, 'stroke-dasharray': '6 5', opacity: 0.8 }, svg),
+  }));
+  const dot = svgEl('circle', { r: 7, fill: '#23262c' }, svg);
+  const label = svgEl('text', { class: 'w-svg-label', fill: '#23262c' }, svg);
+  label.textContent = point;
+  const handle = svgEl('circle', { r: 18, fill: GRAY, 'fill-opacity': 0.15, stroke: GRAY, 'stroke-width': 1.5, class: 'w-handle' }, svg);
+  const readout = htmlEl('div', 'w-readout', fig);
+  htmlEl('figcaption', '', fig, caption);
+
+  function draw() {
+    const [px, py] = P(x);
+    for (const c of [dot, handle]) { c.setAttribute('cx', String(px)); c.setAttribute('cy', String(py)); }
+    label.setAttribute('x', String(px + 16));
+    label.setAttribute('y', String(py - 14));
+    balls.forEach(({ ruler }, i) => {
+      shapes[i].level.setAttribute('points', ballPoints(ruler, NORM[ruler](x), [1, 1]).map((v) => P(v).join(',')).join(' '));
+    });
+    setStats(readout, [
+      [point, `(${f2(x[0])}, ${f2(x[1])})`],
+      ...balls.map(({ ruler, name, formula }): [string, string] => {
+        const n = NORM[ruler](x);
+        const where = n <= 1 + 1e-9 ? t('在单位球内', 'inside the unit ball') : t('在单位球外', 'outside the unit ball');
+        return [`${name}  ${formula}`, `${f2(n)} · ${where}`];
+      }),
+    ]);
+    svg.setAttribute('aria-label', `${point} = (${f2(x[0])}, ${f2(x[1])}); ` + balls.map(({ ruler, name }) => `${name} ${f2(NORM[ruler](x))}`).join(', '));
+  }
+  const clamp = (v: number) => Math.max(-2.2, Math.min(2.2, Math.round(v * 20) / 20));
+  onDrag(svg, handle, (e) => { const m = toMath(e); x = [clamp(m[0]), clamp(m[1])]; draw(); });
+  draw();
+}
+
+function mountVectorBalls(root: HTMLElement) {
+  mountBalls(root, [
+    { ruler: 'l1', name: 'L1', formula: '|x₁| + |x₂|' },
+    { ruler: 'l2', name: 'L2', formula: '√(x₁² + x₂²)' },
+    { ruler: 'linf', name: 'L∞', formula: 'max(|x₁|, |x₂|)' },
+  ], ['x₁', 'x₂'], 'x', t(
+    '图 1（可交互）。实线是三种范数的单位球，虚线是经过 x 的等值线（同一范数下与 x 一样"大"的点）。拖动 x：初始位置 (1, 1) 在 L∞ 单位球内，却在 L2 和 L1 单位球外。',
+    'Figure 1 (interactive). Solid outlines are the three unit balls; dashed outlines are the level sets through x (points as "large" as x in that norm). Drag x: it starts at (1, 1), inside the L∞ unit ball but outside the L2 and L1 balls.'));
+}
+
+function mountMatrixSlice(root: HTMLElement) {
+  mountBalls(root, [
+    { ruler: 'linf', name: t('谱范数', 'Spectral'), formula: 'max(|a|, |b|)' },
+    { ruler: 'l2', name: 'Frobenius', formula: '√(a² + b²)' },
+  ], ['a', 'b'], 'A', t(
+    '图 3（可交互）。对角矩阵 A = diag(a, b) 构成的切片，不是完整的矩阵单位球。实线是两种范数的单位球，虚线是经过 A 的等值线。初始位置是单位矩阵：谱范数为一，Frobenius 范数为 √2。',
+    'Figure 3 (interactive). The slice of diagonal matrices A = diag(a, b), not the full matrix unit ball. Solid outlines are the two unit balls; dashed outlines are the level sets through A. It starts at the identity: spectral norm one, Frobenius norm √2.'));
+}
+
+/* ---------- Widget: a 2x2 matrix as a map from the unit circle to an ellipse ---------- */
+
+function svd2(A: number[]) {
+  const [a, b, c, d] = A; // [[a, b], [c, d]]
+  const p = a * a + c * c, s = b * b + d * d, q = a * b + c * d; // A^T A = [[p, q], [q, s]]
+  const mean = (p + s) / 2, rad = Math.hypot((p - s) / 2, q);
+  const s1 = Math.sqrt(mean + rad), s2 = Math.sqrt(Math.max(mean - rad, 0));
+  const th = 0.5 * Math.atan2(2 * q, p - s);
+  const v1: Vec = [Math.cos(th), Math.sin(th)], v2: Vec = [-Math.sin(th), Math.cos(th)];
+  return { s1, s2, v1, v2 };
+}
+
+function mountMatrixMap(root: HTMLElement) {
+  const A = [1, 2, 0, 2];
+  let phi = Math.PI / 3;
+  const apply = (v: Vec): Vec => [A[0] * v[0] + A[1] * v[1], A[2] * v[0] + A[3] * v[1]];
+
+  root.replaceChildren();
+  const fig = htmlEl('figure', 'w-figure', root);
+  const controls = htmlEl('div', 'w-controls', fig);
+  const grid = htmlEl('div', 'w-matrix', controls);
+  htmlEl('span', 'w-label w-matrix-name', grid, 'A =');
+  const cells = htmlEl('div', 'w-matrix-cells', grid);
+  ['a₁₁', 'a₁₂', 'a₂₁', 'a₂₂'].forEach((name, i) => {
+    slider(cells, name, -2, 2, 0.1, A[i], (v) => { A[i] = v; draw(); });
+  });
+  const btnRow = htmlEl('div', 'w-row', controls);
+  const btn = htmlEl('button', 'w-btn', btnRow, t('把 x 转到放大最多的方向', 'Turn x to the most-stretched direction'));
+  btn.type = 'button';
+  btn.addEventListener('click', () => { const { v1 } = svd2(A); phi = Math.atan2(v1[1], v1[0]); draw(); });
+
+  const { svg, P, toMath } = makePlane(fig, 3.2, ['', '']);
+  const circle = svgEl('polygon', { fill: 'none', stroke: GRAY, 'stroke-width': 1.5, 'stroke-dasharray': '6 5' }, svg);
+  circle.setAttribute('points', ballPoints('l2', 1, [1, 1]).map((v) => P(v).join(',')).join(' '));
+  const ellipse = svgEl('polygon', { fill: COLORS.l2, 'fill-opacity': 0.06, stroke: COLORS.l2, 'stroke-width': 2.4 }, svg);
+  const axis1 = svgEl('line', { stroke: COLORS.l2, 'stroke-width': 1.4, 'stroke-dasharray': '3 4' }, svg);
+  const axis2 = svgEl('line', { stroke: COLORS.l2, 'stroke-width': 1.4, 'stroke-dasharray': '3 4' }, svg);
+  const s1Label = svgEl('text', { class: 'w-svg-label', fill: COLORS.l2 }, svg);
+  const s2Label = svgEl('text', { class: 'w-svg-label', fill: COLORS.l2 }, svg);
+  const axArrow = svgEl('line', { stroke: COLORS.l1, 'stroke-width': 4, 'marker-end': arrowMarker(svg, COLORS.l1) }, svg);
+  const xArrow = svgEl('line', { stroke: GRAY, 'stroke-width': 3, 'marker-end': arrowMarker(svg, GRAY) }, svg);
+  const xLabel = svgEl('text', { class: 'w-svg-label', fill: '#667080' }, svg);
+  xLabel.textContent = 'x';
+  const axLabel = svgEl('text', { class: 'w-svg-label', fill: COLORS.l1 }, svg);
+  axLabel.textContent = 'Ax';
+  const handle = svgEl('circle', { r: 18, fill: GRAY, 'fill-opacity': 0.15, stroke: GRAY, 'stroke-width': 1.5, class: 'w-handle' }, svg);
+  const readout = htmlEl('div', 'w-readout', fig);
+  htmlEl('figcaption', '', fig, t(
+    '图 2（可交互）。调整 A 的四个元素，拖动单位输入 x（灰色，始终在虚线单位圆上）。单位圆被 A 映成蓝色椭圆，两条半轴长就是奇异值 σ₁、σ₂。x 转到最长半轴对应的输入方向时，‖Ax‖₂ 取到最大值 σ₁ = ‖A‖₂；Frobenius 范数则是 √(σ₁² + σ₂²)。初始矩阵就是正文里的 A。',
+    'Figure 2 (interactive). Adjust the four entries of A and drag the unit input x (gray, always on the dashed unit circle). A maps the unit circle to the blue ellipse, whose semi-axes are the singular values σ₁ and σ₂. When x turns to the input direction of the longest semi-axis, ‖Ax‖₂ reaches its maximum σ₁ = ‖A‖₂; the Frobenius norm is √(σ₁² + σ₂²). The starting matrix is the A from the text.'));
+
+  function draw() {
+    const { s1, s2, v1, v2 } = svd2(A);
+    ellipse.setAttribute('points', ballPoints('l2', 1, [1, 1]).map((v) => P(apply(v)).join(',')).join(' '));
+    const a1 = apply(v1), a2 = apply(v2);
+    setLine(axis1, [0, 0], P(a1));
+    setLine(axis2, [0, 0], P(a2));
+    for (const [lab, end, text] of [[s1Label, a1, 'σ₁'], [s2Label, a2, 'σ₂']] as const) {
+      const [lx, ly] = P(end);
+      lab.setAttribute('x', String(lx + (lx >= 0 ? 10 : -38)));
+      lab.setAttribute('y', String(ly + (ly >= 0 ? 28 : -10)));
+      lab.textContent = text;
+    }
+    const x: Vec = [Math.cos(phi), Math.sin(phi)];
+    const ax = apply(x);
+    setLine(xArrow, [0, 0], P(x));
+    setLine(axArrow, [0, 0], P(ax));
+    axArrow.style.display = Math.hypot(...ax) > 0.02 ? '' : 'none';
+    const [hx, hy] = P(x);
+    handle.setAttribute('cx', String(hx));
+    handle.setAttribute('cy', String(hy));
+    xLabel.setAttribute('x', String(hx + 14));
+    xLabel.setAttribute('y', String(hy - 14));
+    const [qx, qy] = P(ax);
+    axLabel.setAttribute('x', String(qx + 12));
+    axLabel.setAttribute('y', String(qy + (qy >= 0 ? 28 : -10)));
+
+    const fro = Math.hypot(...A);
+    setStats(readout, [
+      ['‖Ax‖₂', f2(Math.hypot(...ax))],
+      [t('σ₁ = ‖A‖₂（谱范数）', 'σ₁ = ‖A‖₂ (spectral)'), f2(s1)],
+      ['σ₂', f2(s2)],
+      [t('‖A‖_F = √(σ₁² + σ₂²)', '‖A‖_F = √(σ₁² + σ₂²)'), f2(fro)],
+      [t('诱导 L1（最大列和）', 'Induced L1 (max column sum)'), f2(Math.max(Math.abs(A[0]) + Math.abs(A[2]), Math.abs(A[1]) + Math.abs(A[3])))],
+      [t('诱导 L∞（最大行和）', 'Induced L∞ (max row sum)'), f2(Math.max(Math.abs(A[0]) + Math.abs(A[1]), Math.abs(A[2]) + Math.abs(A[3])))],
+    ]);
+    svg.setAttribute('aria-label', t(
+      `A = [[${A.map(f2).join(', ')}]]，奇异值 ${f2(s1)}、${f2(s2)}，当前 ‖Ax‖₂ = ${f2(Math.hypot(...ax))}`,
+      `A = [[${A.map(f2).join(', ')}]], singular values ${f2(s1)} and ${f2(s2)}, current ‖Ax‖₂ = ${f2(Math.hypot(...ax))}`));
+  }
+  onDrag(svg, handle, (e) => { const m = toMath(e); if (m[0] || m[1]) { phi = Math.atan2(m[1], m[0]); draw(); } });
+  draw();
+}
+
+const registry: Record<string, (root: HTMLElement) => void> = {
+  vectorballs: mountVectorBalls,
+  matrixmap: mountMatrixMap,
+  matrixslice: mountMatrixSlice,
+  steepest: mountSteepest,
+  singular: mountSingular,
+};
 
 export function mountWidgets() {
   document.querySelectorAll<HTMLElement>('.widget[data-widget]').forEach((root) => registry[root.dataset.widget!]?.(root));

@@ -44,10 +44,12 @@ $$
 
 范数的**单位球**（unit ball）是集合 $B_p=\{x:\|x\|_p\leq1\}$。这里的“球”包含其内部，形状也不必是圆的。
 
+<div class="widget" data-widget="vectorballs">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/vector-balls-mobile.svg" /><img src="/figures/vector-balls.svg" alt="L1 单位球是菱形，L2 单位球是圆盘，L-infinity 单位球是正方形，三者画在相同的坐标尺度上。" width="1200" height="440" /></picture>
 <figcaption>图 1. “单位大小向量”的三种定义。所有子图的坐标轴尺度相同。</figcaption>
 </figure>
+</div>
 
 在 $L_1$ 预算下，某个坐标花得越多，留给其他坐标的就越少。在 $L_2$ 预算下，各坐标同样相互竞争，只不过是通过平方来竞争。在 $L_\infty$ 预算下，每个坐标都可以独立地达到自己的上界。
 
@@ -105,10 +107,12 @@ $$
 
 当欧氏单位输入沿圆周移动时，$Ax$ 描出一个椭圆。
 
+<div class="widget" data-widget="matrixmap">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/matrix-map-mobile.svg" /><img src="/figures/matrix-map.svg" alt="对于两行分别为 (1,2) 和 (0,2) 的矩阵 A，输入单位圆被映射为一个椭圆。蓝色的单位输入方向被映射到椭圆最长的半轴，长度约为 2.921。" width="1100" height="490" loading="lazy" /></picture>
 <figcaption>图 2. 蓝色箭头表示一个被放大最多的单位输入及其输出。灰色输出箭头是另一条主半轴；虚线圆的半径为一。</figcaption>
 </figure>
+</div>
 
 椭圆的各半轴长度就是 $A$ 的**奇异值**（singular values）。要理解这一点，写出奇异值分解 $A=U\Sigma V^\top$。正交因子 $U$ 和 $V$ 保持欧氏长度不变，$\Sigma$ 则按奇异值拉伸各个正交方向。因此，可能的最大拉伸就是
 
@@ -143,10 +147,12 @@ $$
 \|A\|_F=\sqrt{a^2+b^2}.
 $$
 
+<div class="widget" data-widget="matrixslice">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/matrix-balls-mobile.svg" /><img src="/figures/matrix-balls.svg" alt="在对角矩阵切片 diag(a,b) 上，谱范数单位球是正方形，Frobenius 单位球是圆盘。位于 (1,1) 的单位矩阵属于正方形，但落在圆盘之外。" width="1000" height="460" loading="lazy" /></picture>
 <figcaption>图 3. 矩阵空间的一个切片，而非完整的矩阵单位球。标记点是单位矩阵：谱范数为一，Frobenius 范数为根号二。</figcaption>
 </figure>
+</div>
 
 单位矩阵保持每个输入的欧氏长度不变，所以它的诱导 $L_2$ 范数为一；但它有两个值为一的元素，所以 Frobenius 范数是 $\sqrt2$。更一般地，$\|I_n\|_2=1$，而 $\|I_n\|_F=\sqrt n$。
 
