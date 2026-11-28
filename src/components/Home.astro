@@ -1,12 +1,8 @@
 ---
 import '../styles/article.css';
-import LangSwitch from './LangSwitch.astro';
-import { ui, langs, homeHref, postHref, postsIn, type Lang } from '../i18n';
-interface Props { lang: Lang; }
-const { lang } = Astro.props;
-const t = ui[lang];
-const entries = postsIn(lang);
-const hrefs = { en: homeHref('en'), zh: homeHref('zh') };
+import { ui, homeHref, postHref, postsIn } from '../i18n';
+const t = ui.en;
+const entries = postsIn('en');
 ---
 <!doctype html>
 <html lang={t.htmlLang}>
@@ -15,19 +11,17 @@ const hrefs = { en: homeHref('en'), zh: homeHref('zh') };
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{t.site}</title>
     <meta name="description" content={t.homeDescription} />
-    <link rel="canonical" href={new URL(hrefs[lang], Astro.site)} />
-    {langs.map((l) => <link rel="alternate" hreflang={ui[l].htmlLang} href={new URL(hrefs[l], Astro.site)} />)}
+    <link rel="canonical" href={new URL(homeHref, Astro.site)} />
   </head>
   <body>
     <header class="site-top">
       <h1 class="brand" style="margin:0">{t.site}</h1>
-      <LangSwitch lang={lang} hrefs={hrefs} />
     </header>
     <main class="home-main">
-      <p class="home-intro">{t.intro} <a href="https://github.com/daiyixiang666">GitHub</a></p>
+      <p class="home-intro">{t.intro}</p>
       {entries.map(({ slug, mod }) => (
         <article class="home-entry">
-          <a href={postHref(lang, slug)}>{mod.frontmatter.title}</a>
+          <a href={postHref('en', slug)}>{mod.frontmatter.title}</a>
           <p>{mod.frontmatter.description}</p>
         </article>
       ))}

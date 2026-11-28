@@ -1,11 +1,11 @@
 export type Lang = 'en' | 'zh';
 export const langs: Lang[] = ['en', 'zh'];
 
-// Site copy. Edit the Chinese strings here; the English ones are translations of them.
+// Site copy. The homepage is English only; Chinese exists per article (src/content/zh/).
 export const ui = {
   en: {
     htmlLang: 'en',
-    site: 'learning',
+    site: 'Learning',
     intro: 'Independent researcher working on reinforcement learning for generative models, especially diffusion and flow models.',
     homeDescription: 'Notes on reinforcement learning for generative models, diffusion models, and optimization.',
     toc: 'ON THIS PAGE',
@@ -13,9 +13,7 @@ export const ui = {
   },
   zh: {
     htmlLang: 'zh-CN',
-    site: 'learning',
-    intro: '独立研究者，关注生成模型的强化学习，尤其是扩散模型与流模型。',
-    homeDescription: '关于生成模型强化学习、扩散模型与优化的笔记。',
+    site: 'Learning',
     toc: '本页目录',
     skip: '跳到正文',
   },
@@ -29,9 +27,8 @@ export const posts = [
   { slug: 'understanding-optimizers-through-norms', file: 'norms' },
 ];
 
-export const prefix = (lang: Lang) => (lang === 'zh' ? '/zh' : '');
-export const homeHref = (lang: Lang) => `${prefix(lang)}/`;
-export const postHref = (lang: Lang, slug: string) => `${prefix(lang)}/posts/${slug}/`;
+export const homeHref = '/';
+export const postHref = (lang: Lang, slug: string) => `${lang === 'zh' ? '/zh' : ''}/posts/${slug}/`;
 
 type MdModule = {
   Content: any;
