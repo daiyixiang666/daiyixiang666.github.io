@@ -1,4 +1,5 @@
 ---
+tocDepth: 3
 title: "Understanding Optimizers Through Norms"
 description: "From vector and matrix norms to the update rules of SGD, Adam, and Muon."
 ---
@@ -7,7 +8,9 @@ description: "From vector and matrix norms to the update rules of SGD, Adam, and
 
 This question is easier to see before looking at any particular optimizer. Start with three vector norms, extend the idea to matrices, and then use those norms to choose a parameter update.
 
-## 1. Three ways to measure a vector
+## Background: vector and matrix norms
+
+### 1. Three ways to measure a vector
 
 Let $x=(x_1,\ldots,x_d)^\top\in\mathbb R^d$. A norm assigns a nonnegative size to $x$. It is zero only at the zero vector, scales by $|c|$ when $x$ is multiplied by $c$, and satisfies the triangle inequality. Different norms can satisfy all three properties while measuring size differently.
 
@@ -37,7 +40,7 @@ $$
 
 None of these numbers contradicts the others. They answer different questions about the same vector. In this article, $L_p$ and $\ell_p$ refer to these finite-dimensional vector norms.
 
-### Draw the allowed steps
+#### Draw the allowed steps
 
 A norm's **unit ball** is the set $B_p=\{x:\|x\|_p\leq1\}$. “Ball” includes its interior; the shape need not be round.
 
@@ -50,7 +53,7 @@ With an $L_1$ budget, spending more on one coordinate leaves less for the others
 
 For example, $(1,1)$ is allowed by the $L_\infty$ unit ball, but its $L_2$ norm is $\sqrt2$ and its $L_1$ norm is $2$. Giving two methods a radius of one in different norms does **not** give them the same Euclidean movement budget.
 
-## 2. A matrix can be measured in two ways
+### 2. A matrix can be measured in two ways
 
 Now let $A\in\mathbb R^{m\times n}$. We can view it as a collection of $mn$ entries, or as a linear map that takes an input $x\in\mathbb R^n$ to an output $Ax\in\mathbb R^m$.
 
@@ -92,28 +95,7 @@ $$
 
 The expression on the right is $\|A\|_F$. Likewise, the entrywise sum $\sum_{i,j}\lvert a_{ij}\rvert$ is an entrywise $L_1$ norm, but it is **not** the induced matrix $L_1$ norm used here.
 
-### Why columns for one and rows for infinity?
-
-Write $a_{:j}$ for column $j$. For any input $x$,
-
-$$
-\|Ax\|_1
-=\left\|\sum_jx_ja_{:j}\right\|_1
-\leq\sum_j|x_j|\,\|a_{:j}\|_1
-\leq\left(\max_j\sum_i\lvert a_{ij}\rvert\right)\|x\|_1.
-$$
-
-Choose $x=e_j$, the coordinate vector selecting a largest-sum column. It attains this bound, so the largest column sum is exactly the induced $L_1$ norm.
-
-For $L_\infty$, each input coordinate satisfies $|x_j|\leq1$. Thus
-
-$$
-|(Ax)_i|\leq\sum_j\lvert a_{ij}\rvert.
-$$
-
-Pick a largest-sum row $i_*$ and set $x_j=\operatorname{sign}(a_{i_*j})$. Its contributions add with the same sign and attain the bound. A zero matrix is immediate. This gives the largest absolute row sum.
-
-## 3. Matrix L2 versus Frobenius
+### 3. Matrix L2 versus Frobenius
 
 The distinction becomes visible when a matrix acts on a circle. Consider
 
@@ -152,7 +134,7 @@ $$
 
 The inequalities follow directly from $\sigma_1^2\leq\sum_k\sigma_k^2\leq r\sigma_1^2$. Here rank means the number of nonzero singular values.
 
-### Compare their unit balls on a matrix slice
+#### Compare their unit balls on a matrix slice
 
 A $2\times2$ matrix lives in a four-dimensional space of entries. We can draw a two-dimensional slice by restricting it to $A=\operatorname{diag}(a,b)$:
 
@@ -168,7 +150,7 @@ $$
 
 The identity preserves the Euclidean length of every input, so its induced $L_2$ norm is one. But it has two unit entries, so its Frobenius norm is $\sqrt2$. More generally, $\|I_n\|_2=1$ while $\|I_n\|_F=\sqrt n$.
 
-## 4. Put the numbers side by side
+### 4. Put the numbers side by side
 
 Return to the same matrix $A=\left(\begin{smallmatrix}1&2\\0&2\end{smallmatrix}\right)$. Its absolute column sums are $1$ and $4$; its absolute row sums are $3$ and $2$. Also,
 
@@ -215,7 +197,9 @@ np.linalg.norm(A.ravel(), 2)   # 3.0: vectorized L2
 
 For a two-dimensional array, `np.linalg.norm(A)` defaults to Frobenius, not spectral. For a one-dimensional array, the default is vector $L_2$. The array's shape matters as well as `ord`. See the [NumPy norm reference](https://numpy.org/doc/stable/reference/generated/numpy.linalg.norm.html) for the complete conventions.
 
-## 5. Now use a norm to choose an update
+## Using norms to choose updates
+
+### 5. The vector case: the best step under each norm
 
 Let $w\in\mathbb R^d$ be the current parameters, $\Delta$ a proposed increment, and $g=\nabla\mathcal L(w)$ the gradient of a differentiable loss. For a small increment,
 
@@ -246,7 +230,7 @@ Keep $g$ fixed. Change only the norm. The optimal step changes:
 
 Here $e_k$ is the vector with a one at coordinate $k$ and zeros elsewhere. The sign function is applied coordinate by coordinate, with $\operatorname{sign}(0)=0$. If $g=0$, every feasible step has zero first-order change; choosing zero is sufficient.
 
-### L1: spend on a largest-magnitude coordinate
+#### L1: spend on a largest-magnitude coordinate
 
 For any feasible step,
 
@@ -258,7 +242,7 @@ $$
 
 Spend the whole budget on a coordinate with maximal $\lvert g_i\rvert$, moving against its sign. This attains the bound. If several coordinates tie, the optimum need not be unique: the budget can be split among those coordinates with the appropriate signs. The constraint permits sparse optimal steps; it does not force a unique sparse solution in every case.
 
-### L2: align with the negative gradient
+#### L2: align with the negative gradient
 
 Cauchy–Schwarz gives
 
@@ -268,7 +252,7 @@ $$
 
 The step $\Delta=-rg/\|g\|_2$ reaches the bound. This is the normalized negative-gradient step: direction from $g$, length from $r$.
 
-### L-infinity: let each coordinate reach its bound
+#### L-infinity: let each coordinate reach its bound
 
 The constraints $|\Delta_i|\leq r$ are independent. If $g_i>0$, choose $\Delta_i=-r$; if $g_i<0$, choose $\Delta_i=r$. Thus one optimum is $-r\operatorname{sign}(g)$, with objective $-r\sum_i\lvert g_i\rvert$.
 
@@ -281,7 +265,7 @@ For $g=(3,4)^\top$ and $r=1$, the best linear changes are $-4$, $-5$, and $-7$. 
 
 The norms in the last column are called **dual norms**. They measure how large the gradient's linear effect can be on a unit ball. That is why $L_1$ pairs with $L_\infty$, while $L_2$ pairs with itself. These are local linear problems, as in the steepest-descent treatment in [Boyd and Vandenberghe, §9.4](https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf).
 
-## 6. Define the descent problem first
+### 6. Define the descent problem first
 
 The training objective is to minimize a loss $\mathcal L(\Theta)$ over parameters $\Theta$. At the current parameters $\Theta_{t-1}$, we choose an increment $\Delta$ and set $\Theta_t=\Theta_{t-1}+\Delta$.
 
@@ -294,7 +278,7 @@ $$
 
 The pairing is a dot product for vectors and the Frobenius inner product for matrices. Since the first term does not depend on $\Delta$, the local descent problem is to make $\langle G_t,\Delta\rangle$ small while controlling the size of the move.
 
-### Complete the problem with a movement rule
+#### Complete the problem with a movement rule
 
 Let $\rho_t(\Delta)$ be our chosen norm of the increment. Two ways to complete the local problem are
 
@@ -321,11 +305,11 @@ $$
 
 To compare geometries, first **hold $S_t$ fixed and change only the norm**. After solving those local problems, we can specify how an optimizer constructs $S_t$ and its movement rule. A norm alone does not determine a complete optimizer.
 
-## 7. Change the norm, compare the resulting steps
+### 7. Change the norm, compare the resulting steps
 
 The three choices below answer the same question: given a linear signal, which increment gives the greatest predicted improvement for the permitted movement?
 
-### Choice 1: Euclidean or Frobenius movement
+#### Choice 1: Euclidean or Frobenius movement
 
 For a vector signal $s$, use $\rho(\Delta)=\|\Delta\|_2$. Under a hard radius, Section 5 gave the normalized step $-rs/\|s\|_2$ for $s\ne0$. With a squared movement cost, we instead solve
 
@@ -352,7 +336,7 @@ $$
 
 This is the geometry obtained by treating all parameter entries as one Euclidean vector. The hard-radius version has a fixed norm $r$; the penalized step has norm $\eta\|s\|_2$, or $\eta\|S\|_F$ for a matrix. Their directions agree, but their lengths follow different rules.
 
-### Choice 2: a coordinate-weighted L2 norm
+#### Choice 2: a coordinate-weighted L2 norm
 
 Now change the movement norm. Let $D_t$ be a positive diagonal matrix, held fixed during the local minimization, and define
 
@@ -391,7 +375,7 @@ The Euclidean choice with the same signal and penalty coefficient would give $(-
 <figcaption>Figure 5. Same linear signal, different movement norms. Arrows minimize the linear objective over each pictured unit ball. These balls visualize cost contours; the penalized update above does not impose a fixed unit radius.</figcaption>
 </figure>
 
-### Choice 3: the matrix spectral norm
+#### Choice 3: the matrix spectral norm
 
 A matrix can also be measured by its action on inputs. For a linear layer $y=Wx$, holding $x$ fixed gives
 
@@ -448,11 +432,11 @@ $$
 
 It describes the first-order effect on loss. The norm specifies which moves we compare. A Frobenius inner product does not require a Frobenius movement budget.
 
-## 8. From those norm choices to SGD, Adam, and Muon
+### 8. From those norm choices to SGD, Adam, and Muon
 
 We now have three update rules derived from three movement geometries. To identify actual optimizers, we still need to specify their linear signals, how their norm or state is chosen, and how a step is sized.
 
-### Euclidean cost + a stochastic gradient: SGD
+#### Euclidean cost + a stochastic gradient: SGD
 
 <div class="section-alias" id="6-sgd-a-squared-euclidean-movement-cost"></div>
 
@@ -465,7 +449,7 @@ $$
 
 This is **SGD without momentum or weight decay**. For matrix parameters, use the Frobenius norm and obtain $\Delta W_t=-\eta_tG_t$. The stochastic part concerns how we estimate the gradient; the Euclidean or Frobenius cost explains how that estimate becomes an increment.
 
-### Weighted L2 cost + historical statistics: Adam
+#### Weighted L2 cost + historical statistics: Adam
 
 <div class="section-alias" id="7-adam-a-changing-coordinate-weighted-l2-geometry"></div>
 
@@ -509,7 +493,7 @@ This recovers Adam without weight decay; the historical statistics are the stand
 
 Adam is also not simply the $L_\infty$ sign rule from Section 5. Its first update is approximately sign-shaped when each nonzero gradient is large relative to $\varepsilon$, but later its numerator and denominator summarize histories. The signed average can even point against the current gradient.
 
-### Spectral budget + matrix momentum: Muon's core
+#### Spectral budget + matrix momentum: Muon's core
 
 <div class="section-alias" id="8-muon-from-a-spectral-budget-to-a-matrix-update"></div>
 
@@ -539,7 +523,7 @@ Here $\lambda\geq0$ is decoupled weight decay, $s_{m,n}$ is an implementation-de
 
 Implementations may use a Nesterov-style combination instead of $B_t$. Momentum, shape scaling, decay, and numerical approximation are additional choices beyond the norm argument. The spectral problem explains the core direction; it does not uniquely specify every Muon implementation. Orthogonalizing an update also does not make the updated weight matrix itself orthogonal.
 
-### The same descent template, with different choices
+#### The same descent template, with different choices
 
 <div class="section-alias" id="9-put-sgd-adam-and-muon-in-the-same-picture"></div>
 

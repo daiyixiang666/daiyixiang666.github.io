@@ -3,10 +3,10 @@ import '../styles/article.css';
 import 'katex/dist/katex.min.css';
 import LangSwitch from '../components/LangSwitch.astro';
 import { ui, langs, homeHref, type Lang } from '../i18n';
-interface Props { lang: Lang; hrefs: Partial<Record<Lang, string>>; title: string; description: string; headings: {depth: number; slug: string; text: string}[]; }
-const { lang, hrefs, title, description, headings } = Astro.props;
+interface Props { lang: Lang; hrefs: Partial<Record<Lang, string>>; title: string; description: string; tocDepth?: number; headings: {depth: number; slug: string; text: string}[]; }
+const { lang, hrefs, title, description, headings, tocDepth = 2 } = Astro.props;
 const t = ui[lang];
-const sections = headings.filter(h => h.depth === 2);
+const sections = headings.filter(h => h.depth >= 2 && h.depth <= tocDepth);
 ---
 <!doctype html>
 <html lang={t.htmlLang}>
@@ -27,15 +27,17 @@ const sections = headings.filter(h => h.depth === 2);
         <article class="prose" id="article"><slot /></article>
         <details class="toc" open>
           <summary>{t.toc}</summary>
-          <nav aria-label="Table of contents">{sections.map(h => <a href={`#${h.slug}`}>{h.text}</a>)}</nav>
+          <nav aria-label="Table of contents">{sections.map(h => <a href={`#${h.slug}`} class={`toc-d${h.depth}`}>{h.text}</a>)}</nav>
         </details>
       </div>
       <footer class="article-footer"><a href={homeHref}>← {t.site}</a></footer>
     </main>
     <script>
       const article = document.querySelector('#article');
-      const headings = Array.from(document.querySelectorAll<HTMLElement>('#article h2[id]'));
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('.toc nav a'));
+      const headings = links
+        .map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))))
+        .filter((h): h is HTMLElement => h !== null);
       let pending = false;
 
       function updateCurrentSection() {

@@ -11,3 +11,6 @@
 :lang(zh){--font:Georgia,'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Microsoft YaHei',serif;--sans:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Microsoft YaHei',sans-serif}
 html:lang(zh) body{font-size:16.5px;line-height:1.9;text-align:justify}html:lang(zh) .article-header h1,html:lang(zh) .prose h2{letter-spacing:0}html:lang(zh) .toc summary{letter-spacing:2px}html:lang(zh) .prose figcaption,html:lang(zh) .prose table{text-align:left}
 @media(max-width:560px){.home-intro{font-size:16px;margin-bottom:34px}html:lang(zh) body{font-size:15.5px}}
+.prose h4{font-size:18px;line-height:1.55;font-weight:600;margin:30px 0 14px}.prose h2+h3{margin-top:22px}
+.toc nav:has(.toc-d3){gap:12px}.toc a.toc-d2{color:var(--ink);font-weight:600;margin-top:10px}.toc a.toc-d2:first-child{margin-top:0}.toc a.toc-d3{padding-left:12px}
+@media(max-width:1000px){.toc nav:has(.toc-d3){grid-template-columns:1fr}}

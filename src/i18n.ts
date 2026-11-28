@@ -32,7 +32,7 @@ export const postHref = (lang: Lang, slug: string) => `${lang === 'zh' ? '/zh' :
 
 type MdModule = {
   Content: any;
-  frontmatter: { title: string; description: string };
+  frontmatter: { title: string; description: string; tocDepth?: number };
   getHeadings: () => { depth: number; slug: string; text: string }[];
 };
 
