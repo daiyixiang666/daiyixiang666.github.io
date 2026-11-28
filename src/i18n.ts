@@ -26,6 +26,7 @@ export const posts = [
   { slug: 'when-the-reward-model-lies', file: 'reward-noise' },
   { slug: 'understanding-optimizers-through-norms', file: 'norms' },
   { slug: 'what-cfg-amplifies', file: 'cfg' },
+  { slug: 'timestep-or-loss-weighting', file: 'timestep-weighting' },
 ];
 
 export const homeHref = '/';
