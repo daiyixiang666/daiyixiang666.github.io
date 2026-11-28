@@ -14,3 +14,29 @@ html:lang(zh) body{font-size:16.5px;line-height:1.9;text-align:justify}html:lang
 .prose h4{font-size:18px;line-height:1.55;font-weight:600;margin:30px 0 14px}.prose h2+h3{margin-top:22px}
 .toc nav:has(.toc-d3){gap:12px}.toc a.toc-d2{color:var(--ink);font-weight:600;margin-top:10px}.toc a.toc-d2:first-child{margin-top:0}.toc a.toc-d3{padding-left:12px}
 @media(max-width:1000px){.toc nav:has(.toc-d3){grid-template-columns:1fr}}
+/* Shared article components: numbered key results, collapsible derivations, notes, experiment setups. */
+.prose{counter-reset:key}
+.prose .key{counter-increment:key;border-left:3px solid var(--blue);background:#f4f6fc;padding:14px 20px 2px;margin:28px 0 32px;scroll-margin-top:25px}
+.prose .key::before{content:"Result " counter(key);display:block;font:600 11.5px/1.6 var(--sans);letter-spacing:.8px;text-transform:uppercase;color:var(--blue);margin-bottom:6px}
+.prose .key:lang(zh)::before{content:"结论 " counter(key);letter-spacing:1px}
+.prose .key p{margin-bottom:14px}
+.prose details.derive{border:1px solid var(--line);border-radius:4px;padding:0 18px;margin:-6px 0 28px}
+.prose details.derive>summary{cursor:pointer;list-style:none;font:13px/1.6 var(--sans);color:var(--muted);padding:10px 0}
+.prose details.derive>summary::-webkit-details-marker{display:none}
+.prose details.derive>summary::before{content:"▸";display:inline-block;width:1.1em}
+.prose details.derive[open]>summary::before{content:"▾"}
+.prose details.derive>summary:hover{color:var(--blue)}
+.prose details.derive[open]{padding-bottom:4px}
+.prose details.derive[open]>summary{border-bottom:1px solid var(--line);margin-bottom:18px}
+.prose .note,.prose .setup{font:14.5px/1.8 var(--sans);color:#454b56;background:#f7f8fa;border-radius:4px;padding:14px 18px 2px;margin:26px 0 30px}
+.prose .note p,.prose .setup p{margin-bottom:12px}.prose .note ol,.prose .note ul{margin:0 0 12px;padding-left:22px}
+.prose .setup::before{content:"Setup";display:block;font:600 11.5px/1.6 var(--sans);letter-spacing:.8px;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.prose .setup:lang(zh)::before{content:"设置";letter-spacing:1px}
+@media(max-width:560px){.prose .key{padding:12px 15px 2px}.prose details.derive{padding:0 13px}.prose .note,.prose .setup{font-size:13.5px;padding:12px 14px 2px}}
+html:lang(zh) .prose details.derive{text-align:left}
+.prose details.proof{margin:-6px 0 26px;padding:0 0 0 18px;border-left:2px solid var(--line)}.prose details.proof>summary{font:13px/1.7 var(--sans);color:var(--muted);cursor:pointer;width:max-content}.prose details.proof>summary:hover{color:var(--blue)}.prose details.proof[open]>summary{margin-bottom:12px}.prose details.proof .katex-display{margin:16px 0 20px}.prose details.proof>:last-child{margin-bottom:6px}
+.widget{margin:37px 0}.w-figure{margin:0;border:1px solid var(--line);border-radius:6px;padding:20px 22px 18px}.w-controls{display:grid;gap:10px;margin-bottom:12px;font:13px/1.5 var(--sans)}.w-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.w-row[hidden]{display:none}.w-label{min-width:92px;color:var(--muted)}.w-seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}.w-seg button{font:inherit;border:0;background:#fff;color:var(--ink);padding:5px 12px;cursor:pointer;border-left:1px solid var(--line)}.w-seg button:first-child{border-left:0}.w-seg button[aria-checked="true"]{background:var(--ink);color:#fff}.w-seg button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}.w-range{flex:1;min-width:140px;max-width:320px;accent-color:var(--ink)}.w-value{font-variant-numeric:tabular-nums;min-width:36px;color:var(--ink)}
+.w-plot{display:block;width:100%;max-width:440px;margin:4px auto 6px;touch-action:pan-y;user-select:none;cursor:crosshair}.w-plot-wide{max-width:640px;cursor:default}.w-handle{cursor:grab;touch-action:none}.w-svg-label{font:italic 26px Georgia,serif}.w-svg-small{font:13px var(--sans)}
+.w-readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;font:12.5px/1.5 var(--sans);border-top:1px solid var(--line);padding-top:12px;margin-top:6px}.w-stat{display:flex;flex-direction:column}.w-stat-k{color:var(--muted)}.w-stat-v{font-variant-numeric:tabular-nums;color:var(--ink)}.w-figure figcaption{font:12px/1.65 var(--sans);color:var(--muted);margin-top:14px}
+@media(max-width:560px){.w-figure{padding:16px 14px}.w-label{min-width:0;width:100%}.w-seg button{padding:5px 9px}}
+

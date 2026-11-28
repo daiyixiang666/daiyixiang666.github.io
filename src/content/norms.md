@@ -199,344 +199,315 @@ For a two-dimensional array, `np.linalg.norm(A)` defaults to Frobenius, not spec
 
 ## Using norms to choose updates
 
-### 5. The vector case: the best step under each norm
+### 5. Why a step needs a budget
 
-Let $w\in\mathbb R^d$ be the current parameters, $\Delta$ a proposed increment, and $g=\nabla\mathcal L(w)$ the gradient of a differentiable loss. For a small increment,
-
-$$
-\mathcal L(w+\Delta)-\mathcal L(w)
-\approx g^\top\Delta.
-$$
-
-The gradient predicts the first-order effect of a step. By itself, it does not specify a movement budget. If we minimize the linear expression without any restriction, then for $g\ne0$, choosing $\Delta=-t g$ sends it to $-\infty$ as $t$ grows. That does not mean the actual loss keeps decreasing.
-
-A movement budget makes this local optimization problem well-defined. One way to impose that budget is to choose a norm and a radius $r>0$:
+Let $w$ be the current parameters, $\Delta$ one update step, and $g=\nabla\mathcal L(w)$ the gradient. For matrix parameters, $\langle g,\Delta\rangle$ means the Frobenius inner product $\operatorname{tr}(g^\top\Delta)$. A first-order Taylor expansion gives
 
 $$
-\Delta^\star\in\underset{\|\Delta\|_p\leq r}{\operatorname{argmin}}\;g^\top\Delta.
+\mathcal L(w+\Delta)\approx\mathcal L(w)+\langle g,\Delta\rangle.
 $$
 
-Keep $g$ fixed. Change only the norm. The optimal step changes:
+Minimizing the right-hand side directly says: walk along $-g$ forever. A linear function has no lower bound. The trouble is not the math; it is that the approximation is only trustworthy near $w$. So every update rule has to answer one question: **how far do we trust this linear model?**
 
-<div class="table-scroll" role="region" aria-label="Optimal vector increments" tabindex="0">
+#### The penalty stands in for the curvature we ignored
 
-| Step constraint | One optimal increment, for $g\ne0$ | Best first-order change |
+Suppose the gradient is $L$-Lipschitz in some norm $\|\cdot\|$ (the precise definition is in the proof below). Then for every $\Delta$,
+
+$$
+\mathcal L(w+\Delta)\leq\mathcal L(w)+\langle g,\Delta\rangle+\frac{L}{2}\|\Delta\|^2.
+$$
+
+The right-hand side is an **upper bound** on the true loss: the linear term buys the decrease, and the quadratic term bounds how wrong the linear approximation can be. Minimizing this bound guarantees that the true loss goes down. The larger $L$, the more curved the loss, and the more cautious the step should be.
+
+<details class="proof">
+<summary>Definitions and proof</summary>
+
+The **dual norm** is
+
+$$
+\|g\|_*:=\max_{\|d\|\leq1}\langle g,d\rangle,
+$$
+
+which immediately gives $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$. An $L$-Lipschitz gradient means $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$. Then
+
+$$
+\begin{aligned}
+\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle
+&=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau\\
+&\leq\int_0^1 L\tau\|\Delta\|^2\,d\tau=\frac{L}{2}\|\Delta\|^2.
+\end{aligned}
+$$
+
+</details>
+
+This gives the norm a concrete job: **a norm is the ruler that measures how far a step goes, and a good ruler is one under which the loss looks smooth**. The same loss can be sharply curved under one ruler and fairly flat under another.
+
+#### The learning rate is the size of the budget
+
+Given a ruler $\|\cdot\|$, there are two common ways to limit a step. A **hard budget** caps the step at radius $r$:
+
+$$
+\min_{\|\Delta\|\leq r}\;\langle g,\Delta\rangle.
+$$
+
+A **penalty** is the upper bound above, with $L$ replaced by a tunable $1/\eta$:
+
+$$
+\min_{\Delta}\;\Bigl\{\langle g,\Delta\rangle+\frac{1}{2\eta}\|\Delta\|^2\Bigr\}.
+$$
+
+Here $r$ and $\eta$ are the **learning rate**, written two ways. They answer "how far"; the norm answers "which way". The two questions separate cleanly because **the best direction does not depend on the learning rate**. Define the best direction under a unit budget,
+
+$$
+d^\star\in\underset{\|d\|\leq1}{\operatorname{argmin}}\;\langle g,d\rangle,
+\qquad\langle g,d^\star\rangle=-\|g\|_*.
+$$
+
+Both versions step along $d^\star$:
+
+$$
+\boxed{\Delta^\star_r=r\,d^\star,\qquad\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star.}
+$$
+
+The hard budget always steps exactly $r$; the penalty steps $\eta\|g\|_*$, so a larger gradient means a longer step.
+
+<details class="proof">
+<summary>Proof</summary>
+
+Let $g\neq0$. Then $\|d^\star\|=1$, since otherwise scaling $d^\star$ up would make $\langle g,d^\star\rangle=-\|g\|_*<0$ even smaller. Take any $\Delta$ and write $t=\|\Delta\|$. By the definition of the dual norm, $\langle g,\Delta\rangle\geq-t\|g\|_*$, with equality at $\Delta=t\,d^\star$.
+
+- Hard budget: $t\leq r$, so the objective is $\geq-r\|g\|_*$, attained by $r\,d^\star$.
+- Penalty: the objective is $\geq-t\|g\|_*+t^2/(2\eta)$, a quadratic in $t$ minimized at $t=\eta\|g\|_*$ with value $-\tfrac{\eta}{2}\|g\|_*^2$, attained by $\eta\|g\|_*\,d^\star$.
+
+If $\eta\leq1/L$, plugging this step into the upper bound shows the loss drops by at least $\tfrac{\eta}{2}\|g\|_*^2$ per step.
+
+</details>
+
+So the whole framework has three knobs:
+
+1. The **norm** sets the direction $d^\star$, i.e. how the budget is shared across coordinates or singular directions.
+2. The **learning rate** ($r$ or $\eta$) sets the length.
+3. **Hard budget or penalty** decides whether the length tracks the gradient's size. A hard-budget step does not shrink on its own as the gradient shrinks, so near an optimum it relies on learning-rate decay.
+
+This argument does not choose the learning rate; that is still a hyperparameter. What it answers is: given a learning rate, **what should the step look like?** The next section fixes $g$, changes only the ruler, and computes each $d^\star$; its Figure 4 is interactive, so you can turn all three knobs yourself.
+
+### 6. Change the ruler, change the direction
+
+#### Vector $L_1$, $L_2$ and $L_\infty$
+
+For the three vector norms from Part 1, the best direction can be written down directly:
+
+<div class="table-scroll" role="region" aria-label="Best direction under three vector norms" tabindex="0">
+
+| Ruler | Best direction $d^\star$ ($g\neq0$) | Dual norm $\lVert g\rVert_*$ |
 | :--- | :--- | :--- |
-| $\|\Delta\|_1\leq r$ | $-r\,\operatorname{sign}(g_k)e_k$, $k\in\arg\max_i\lvert g_i\rvert$ | $-r\|g\|_\infty$ |
-| $\|\Delta\|_2\leq r$ | $-r\,g/\|g\|_2$ | $-r\|g\|_2$ |
-| $\|\Delta\|_\infty\leq r$ | $-r\,\operatorname{sign}(g)$ | $-r\|g\|_1$ |
+| $L_2$ | $-g/\lVert g\rVert_2$ | $\lVert g\rVert_2$ |
+| $L_\infty$ | $-\operatorname{sign}(g)$ | $\lVert g\rVert_1$ |
+| $L_1$ | $-\operatorname{sign}(g_k)\,e_k$, $k\in\arg\max_i\lvert g_i\rvert$ | $\lVert g\rVert_\infty$ |
 
 </div>
 
-Here $e_k$ is the vector with a one at coordinate $k$ and zeros elsewhere. The sign function is applied coordinate by coordinate, with $\operatorname{sign}(0)=0$. If $g=0$, every feasible step has zero first-order change; choosing zero is sufficient.
+Here $e_k$ has a one in coordinate $k$ and zeros elsewhere, and $\operatorname{sign}$ acts coordinatewise. Intuitively:
 
-#### L1: spend on a largest-magnitude coordinate
+- The $L_2$ unit ball is round, so the best direction is the negative gradient itself.
+- $L_\infty$ lets every coordinate move its full amount independently, so every coordinate moves fully downhill and only the sign of the gradient survives.
+- $L_1$ makes all coordinates share one budget, and the best use of it is to spend everything on the coordinate with the largest gradient magnitude.
 
-For any feasible step,
+<details class="proof">
+<summary>Proof</summary>
+
+- $L_2$: by Cauchy–Schwarz, $\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$, with equality at $d=-g/\|g\|_2$.
+- $L_\infty$: each $\lvert d_i\rvert\leq1$, so $\langle g,d\rangle=\sum_ig_id_i\geq-\sum_i\lvert g_i\rvert$, with equality at $d_i=-\operatorname{sign}(g_i)$.
+- $L_1$: $\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty$, with equality when the whole budget goes to a largest coordinate. With ties, the optimum is not unique.
+
+</details>
+
+<div class="widget" data-widget="steepest">
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/steepest-steps-mobile.svg" /><img src="/figures/steepest-steps.svg" alt="For gradient (3,4) and radius one, the L1-optimal step is (0,-1), the L2-optimal step is (-0.6,-0.8), and the L-infinity-optimal step is (-1,-1). Parallel level lines touch each unit ball at those points." width="1200" height="460" loading="lazy" /></picture>
+<figcaption>Figure 4. One gradient, three rulers. Gray lines are level sets of 3Δ₁ + 4Δ₂; each colored dashed line passes through the optimum on the corresponding unit ball.</figcaption>
+</figure>
+</div>
+
+For $g=(3,4)^\top$ the three best directions are $(-0.6,-0.8)$, $(-1,-1)$ and $(0,-1)$, with first-order decreases $5$, $7$ and $4$: exactly the three dual norms. This does not rank the rulers. The three unit balls have different sizes, so "radius one" is not the same budget under each.
+
+#### Coordinate-weighted $L_2$
+
+Give each coordinate its own positive movement cost: let $D$ be a positive diagonal matrix and define $\|\Delta\|_D:=\sqrt{\Delta^\top D\Delta}$. The circle becomes an ellipse, and the larger $D_{ii}$, the more expensive it is to move along coordinate $i$. Now
 
 $$
-g^\top\Delta\geq-\sum_i\lvert g_i\rvert|\Delta_i|
-\geq-\|g\|_\infty\sum_i|\Delta_i|
-\geq-r\|g\|_\infty.
+d^\star=-\frac{D^{-1}g}{\|g\|_{D^{-1}}},\qquad
+\|g\|_*=\|g\|_{D^{-1}}=\sqrt{g^\top D^{-1}g}.
 $$
 
-Spend the whole budget on a coordinate with maximal $\lvert g_i\rvert$, moving against its sign. This attains the bound. If several coordinates tie, the optimum need not be unique: the budget can be split among those coordinates with the appropriate signs. The constraint permits sparse optimal steps; it does not force a unique sparse solution in every case.
-
-#### L2: align with the negative gradient
-
-Cauchy–Schwarz gives
+In the penalty solution the length factor cancels:
 
 $$
-g^\top\Delta\geq-\|g\|_2\|\Delta\|_2\geq-r\|g\|_2.
+\boxed{\Delta^\star_\eta=-\eta\,D^{-1}g.}
 $$
 
-The step $\Delta=-rg/\|g\|_2$ reaches the bound. This is the normalized negative-gradient step: direction from $g$, length from $r$.
+Each coordinate's gradient is divided by its own cost: expensive coordinates move less, cheap ones move more.
 
-#### L-infinity: let each coordinate reach its bound
+<details class="proof">
+<summary>Proof</summary>
 
-The constraints $|\Delta_i|\leq r$ are independent. If $g_i>0$, choose $\Delta_i=-r$; if $g_i<0$, choose $\Delta_i=r$. Thus one optimum is $-r\operatorname{sign}(g)$, with objective $-r\sum_i\lvert g_i\rvert$.
+Let $u=D^{1/2}\Delta$. Then $\|\Delta\|_D=\|u\|_2$ and $\langle g,\Delta\rangle=\langle D^{-1/2}g,\,u\rangle$, so this is the plain $L_2$ case: the best $u$ points along $-D^{-1/2}g$, and the dual norm is $\|D^{-1/2}g\|_2=\|g\|_{D^{-1}}$. Mapping back with $\Delta=D^{-1/2}u$ gives the result.
+
+</details>
+
+With $g=(3,4)^\top$, $D=\operatorname{diag}(9,4)$ and $\eta=0.1$,
+
+$$
+\Delta^\star_\eta=-0.1\begin{pmatrix}3/9\\4/4\end{pmatrix}
+=\begin{pmatrix}-1/30\\-0.1\end{pmatrix},
+$$
+
+while plain $L_2$ gives $(-0.3,-0.4)^\top$. Changing the ruler changes both the direction and how much each coordinate gets.
 
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/steepest-steps-mobile.svg" /><img src="/figures/steepest-steps.svg" alt="For gradient (3,4) and radius one, optimal steps are (0,-1) under L1, (-0.6,-0.8) under L2, and (-1,-1) under L-infinity. Parallel contour lines touch the three unit balls at these respective points." width="1200" height="460" loading="lazy" /></picture>
-<figcaption>Figure 4. Same gradient, different allowed steps. Gray lines are level sets of 3Δ₁ + 4Δ₂; each colored dashed line passes through that constraint's optimum.</figcaption>
+<picture><source media="(max-width: 560px)" srcset="/figures/adam-geometry-mobile.svg" /><img src="/figures/adam-geometry.svg" alt="For the fixed gradient (3,4), the Euclidean unit ball is a circle and the weighted unit ball with D equal to diag(9,4) is an ellipse. Their optimal arrows point in different directions." width="1080" height="480" loading="lazy" /></picture>
+<figcaption>Figure 5. One gradient, two rulers. The circle is the Euclidean unit ball, the ellipse is the unit ball for D = diag(9,4), and each arrow is that ruler's best direction d*. The penalty update moves along the same direction, only with a different length.</figcaption>
 </figure>
 
-For $g=(3,4)^\top$ and $r=1$, the best linear changes are $-4$, $-5$, and $-7$. These numbers do not rank three methods under an identical movement budget: the three unit balls contain different steps.
+#### The spectral norm for matrices
 
-The norms in the last column are called **dual norms**. They measure how large the gradient's linear effect can be on a unit ball. That is why $L_1$ pairs with $L_\infty$, while $L_2$ pairs with itself. These are local linear problems, as in the steepest-descent treatment in [Boyd and Vandenberghe, §9.4](https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf).
-
-### 6. Define the descent problem first
-
-The training objective is to minimize a loss $\mathcal L(\Theta)$ over parameters $\Theta$. At the current parameters $\Theta_{t-1}$, we choose an increment $\Delta$ and set $\Theta_t=\Theta_{t-1}+\Delta$.
-
-For a differentiable loss, the current gradient $G_t=\nabla\mathcal L(\Theta_{t-1})$ gives the local model
+For matrix parameters, such as a linear layer $y=Wx$, an update can also be measured by what it does to inputs:
 
 $$
-\mathcal L(\Theta_{t-1}+\Delta)
-\approx\mathcal L(\Theta_{t-1})+\langle G_t,\Delta\rangle.
+\|(\Delta W)x\|_2\leq\|\Delta W\|_2\,\|x\|_2.
 $$
 
-The pairing is a dot product for vectors and the Frobenius inner product for matrices. Since the first term does not depend on $\Delta$, the local descent problem is to make $\langle G_t,\Delta\rangle$ small while controlling the size of the move.
+The spectral norm $\|\Delta W\|_2$ bounds how much the layer's output can change for any unit input. That is closer to what a layer actually cares about than the size of its entries.
 
-#### Complete the problem with a movement rule
+Let $G\neq0$ have compact SVD $G=U\Sigma V^\top=\sum_i\sigma_iu_iv_i^\top$ (nonzero singular values only). The two matrix rulers give:
 
-Let $\rho_t(\Delta)$ be our chosen norm of the increment. Two ways to complete the local problem are
+<div class="table-scroll" role="region" aria-label="Best direction under two matrix norms" tabindex="0">
 
-$$
-\boxed{\min_{\rho_t(\Delta)\leq r_t}\langle G_t,\Delta\rangle}
-$$
+| Ruler | Best direction $d^\star$ | Dual norm $\lVert G\rVert_*$ |
+| :--- | :--- | :--- |
+| Frobenius | $-G/\lVert G\rVert_F$ | $\lVert G\rVert_F=\sqrt{\sum_i\sigma_i^2}$ |
+| Spectral | $-UV^\top$ | Nuclear norm $\sum_i\sigma_i$ |
 
-and
+</div>
 
-$$
-\boxed{\min_\Delta\left\{\langle G_t,\Delta\rangle
-+\frac{1}{2\eta_t}\rho_t(\Delta)^2\right\}},
-\qquad \eta_t>0.
-$$
+Frobenius shrinks all singular values by the same factor and keeps their relative sizes. The spectral norm **replaces every nonzero singular value with 1** and keeps only the singular directions.
 
-The first imposes a hard radius $r_t$; the second makes large moves increasingly expensive. They need not produce the same step length. Choosing a norm specifies the geometry, while the radius or penalty coefficient determines how that geometry is used to size a step.
+This is the vector picture again, applied to singular values: the Frobenius norm is the $L_2$ norm of the singular values, the spectral norm is their $L_\infty$ norm, and the nuclear norm is their $L_1$ norm. Just as $L_\infty$ takes the sign of each coordinate, the spectral norm takes the "sign" of each singular value.
 
-We can also use a historical gradient estimate instead of the current gradient. Write the chosen linear signal as $S_t$. This gives a common template:
+<details class="proof">
+<summary>Proof</summary>
 
-$$
-\min_\Delta\bigl\{\langle S_t,\Delta\rangle
-+\text{movement cost or constraint}\bigr\}.
-$$
-
-To compare geometries, first **hold $S_t$ fixed and change only the norm**. After solving those local problems, we can specify how an optimizer constructs $S_t$ and its movement rule. A norm alone does not determine a complete optimizer.
-
-### 7. Change the norm, compare the resulting steps
-
-The three choices below answer the same question: given a linear signal, which increment gives the greatest predicted improvement for the permitted movement?
-
-#### Choice 1: Euclidean or Frobenius movement
-
-For a vector signal $s$, use $\rho(\Delta)=\|\Delta\|_2$. Under a hard radius, Section 5 gave the normalized step $-rs/\|s\|_2$ for $s\ne0$. With a squared movement cost, we instead solve
+The Frobenius case is the $L_2$ result applied to all entries as one vector. For the spectral case: if $\|\Delta W\|_2\leq1$, then $u_i^\top\Delta W v_i\geq-1$ for the unit vectors $u_i,v_i$, so
 
 $$
-\Delta^\star
-=\underset{\Delta}{\operatorname{argmin}}\left\{
- s^\top\Delta+\frac{1}{2\eta}\|\Delta\|_2^2
-\right\}.
+\langle G,\Delta W\rangle=\sum_i\sigma_i\,u_i^\top\Delta Wv_i\geq-\sum_i\sigma_i.
 $$
 
-Differentiation gives $s+\Delta/\eta=0$, hence
+$\Delta W=-UV^\top$ has spectral norm one and maps each $v_i$ to $-u_i$, so it attains the bound. When $G$ is rank-deficient the optimum is not unique.
 
-$$
-\boxed{\Delta^\star=-\eta s.}
-$$
+</details>
 
-Every coordinate pays the same squared-movement price. For a matrix signal $S$, the corresponding norm is Frobenius:
-
-$$
-\underset{\Delta}{\operatorname{argmin}}\left\{
-\langle S,\Delta\rangle_F+\frac{1}{2\eta}\|\Delta\|_F^2\right\}
-=-\eta S.
-$$
-
-This is the geometry obtained by treating all parameter entries as one Euclidean vector. The hard-radius version has a fixed norm $r$; the penalized step has norm $\eta\|s\|_2$, or $\eta\|S\|_F$ for a matrix. Their directions agree, but their lengths follow different rules.
-
-#### Choice 2: a coordinate-weighted L2 norm
-
-Now change the movement norm. Let $D_t$ be a positive diagonal matrix, held fixed during the local minimization, and define
-
-$$
-\rho_t(\Delta)=\|\Delta\|_{D_t}
-:=\sqrt{\Delta^\top D_t\Delta}.
-$$
-
-The Euclidean ball becomes an ellipsoid. A larger diagonal entry of $D_t$ makes movement in that coordinate more expensive. Keep the same kind of linear objective and quadratic penalty:
-
-$$
-\Delta_t
-=\underset{\Delta}{\operatorname{argmin}}\left\{
- s_t^\top\Delta+\frac{1}{2\eta_t}\Delta^\top D_t\Delta\right\}.
-$$
-
-Its derivative is $s_t+D_t\Delta/\eta_t$, so
-
-$$
-\boxed{\Delta_t=-\eta_tD_t^{-1}s_t.}
-$$
-
-We have not yet said how $D_t$ or $s_t$ should be chosen. This result only says what update follows from a given positive diagonal movement cost and a given linear signal.
-
-For $s_t=(3,4)^\top$, $D_t=\operatorname{diag}(9,4)$, and $\eta_t=0.1$,
-
-$$
-\Delta_t=-0.1\begin{pmatrix}3/9\\4/4\end{pmatrix}
-=\begin{pmatrix}-1/30\\-0.1\end{pmatrix}.
-$$
-
-The Euclidean choice with the same signal and penalty coefficient would give $(-0.3,-0.4)^\top$. Changing the norm changes both the direction and the amount assigned to each coordinate.
+For $G=\operatorname{diag}(3,1)$, Frobenius gives $-\operatorname{diag}(3,1)/\sqrt{10}$ and the spectral norm gives $-I_2$.
 
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/adam-geometry-mobile.svg" /><img src="/figures/adam-geometry.svg" alt="For a fixed linear signal (3,4), a Euclidean unit ball is a circle and the weighted ball with D equal to diag(9,4) is an ellipse. Their optimal arrows point in different directions." width="1080" height="480" loading="lazy" /></picture>
-<figcaption>Figure 5. Same linear signal, different movement norms. Arrows minimize the linear objective over each pictured unit ball. These balls visualize cost contours; the penalized update above does not impose a fixed unit radius.</figcaption>
+<picture><source media="(max-width: 560px)" srcset="/figures/matrix-steps-mobile.svg" /><img src="/figures/matrix-steps.svg" alt="On the diagonal update slice diag(a,b), gradient diag(3,1) gives the Frobenius optimum (-3,-1) divided by root ten and the spectral optimum (-1,-1)." width="1080" height="480" loading="lazy" /></picture>
+<figcaption>Figure 6. One matrix gradient, two rulers. On the diagonal slice ΔW = diag(a,b), the Frobenius budget makes the entries share one sum-of-squares budget, while the spectral budget lets each singular direction move a full unit on its own.</figcaption>
 </figure>
 
-#### Choice 3: the matrix spectral norm
+<div class="widget" data-widget="singular"></div>
 
-A matrix can also be measured by its action on inputs. For a linear layer $y=Wx$, holding $x$ fixed gives
+Note that the inner product $\langle G,\Delta W\rangle=\operatorname{tr}(G^\top\Delta W)$ is the same under both rulers: it measures the first-order effect on the loss, and the ruler only decides which steps we compare. Using the Frobenius inner product does not commit us to a Frobenius budget.
 
-$$
-\Delta y=(\Delta W)x,\qquad
-\|\Delta y\|_2\leq\|\Delta W\|_2\|x\|_2.
-$$
+### 7. From rulers to SGD, Adam and Muon
 
-This suggests a different movement rule: bound the largest output change per unit input, using $\rho(\Delta W)=\|\Delta W\|_2$. To isolate its effect, keep a fixed matrix signal $G$ and compare two hard-radius problems:
+An optimizer can be split into four choices: a **linear signal** $s_t$ (the current gradient, or a running average of it), a **ruler**, a **step rule** (hard budget or penalty), and a **learning rate**. Replace $g$ in Section 5 with $s_t$, and SGD, Adam and Muon are three different sets of choices.
 
-$$
-\begin{array}{ll}
-\displaystyle\min_{\|\Delta W\|_F\leq r}\langle G,\Delta W\rangle_F
-&\displaystyle\Longrightarrow\quad\Delta W^\star=-r\frac{G}{\|G\|_F},\\[1em]
-\displaystyle\min_{\|\Delta W\|_2\leq r}\langle G,\Delta W\rangle_F
-&\displaystyle\Longrightarrow\quad\Delta W^\star=-rUV^\top.
-\end{array}
-$$
-
-Here $G\ne0$, and $G=U\Sigma V^\top$ is a compact SVD retaining only its nonzero singular values. The first result is the vector $L_2$ argument applied to all entries. For the second, write $G=\sum_{i=1}^{q}\sigma_i u_iv_i^\top$, where $q=\operatorname{rank}(G)$.
-
-Under the spectral constraint, each $v_i$ and $u_i$ has unit Euclidean length, so $u_i^\top\Delta Wv_i\geq-r$. Therefore
-
-$$
-\langle G,\Delta W\rangle_F
-=\sum_i\sigma_i u_i^\top\Delta Wv_i
-\geq-r\sum_i\sigma_i.
-$$
-
-The choice $\Delta W=-rUV^\top$ has spectral norm $r$ and maps every $v_i$ to $-ru_i$. It attains the bound, proving the claimed optimum. The best linear value is $-r\|G\|_*$, where $\|G\|_*:=\sum_i\sigma_i$ is the nuclear norm, dual to the spectral norm under the Frobenius pairing. If $G=0$, choose zero; for rank-deficient $G$, the optimum need not be unique.
-
-The update retains the singular directions but replaces every nonzero singular value by the same magnitude $r$. In contrast, the Frobenius solution scales all the original singular values by a common factor and preserves their relative sizes.
-
-For $G=\operatorname{diag}(3,1)$ and radius one,
-
-$$
-\Delta W_F=-\frac{\operatorname{diag}(3,1)}{\sqrt{10}},
-\qquad
-\Delta W_2=-I_2.
-$$
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/matrix-steps-mobile.svg" /><img src="/figures/matrix-steps.svg" alt="On the diagonal update slice diag(a,b), gradient diag(3,1) gives the Frobenius optimum (-3,-1) divided by square root of ten, and the spectral optimum (-1,-1)." width="1080" height="480" loading="lazy" /></picture>
-<figcaption>Figure 6. Same matrix signal and radius, different norms. On the diagonal slice ΔW = diag(a,b), the Frobenius budget shares a squared-entry budget, while the spectral budget permits a unit change in each singular direction. Their Euclidean movement budgets are different.</figcaption>
-</figure>
-
-The inner product has stayed the same in both problems:
-
-$$
-\langle G,\Delta W\rangle_F
-=\sum_{i,j}G_{ij}(\Delta W)_{ij}
-=\operatorname{tr}(G^\top\Delta W).
-$$
-
-It describes the first-order effect on loss. The norm specifies which moves we compare. A Frobenius inner product does not require a Frobenius movement budget.
-
-### 8. From those norm choices to SGD, Adam, and Muon
-
-We now have three update rules derived from three movement geometries. To identify actual optimizers, we still need to specify their linear signals, how their norm or state is chosen, and how a step is sized.
-
-#### Euclidean cost + a stochastic gradient: SGD
+#### SGD: $L_2$ ruler + penalty
 
 <div class="section-alias" id="6-sgd-a-squared-euclidean-movement-cost"></div>
 
-At step $t$, take $s_t=g_t=\nabla\mathcal L_t(w_{t-1})$, the gradient of the current minibatch loss. Use the squared Euclidean movement cost from Choice 1:
+Take the current minibatch gradient $s_t=g_t$, the $L_2$ ruler (Frobenius for matrix parameters) and the penalty rule:
 
 $$
-\Delta_t=-\eta_tg_t,\qquad
-w_t=w_{t-1}+\Delta_t.
+\boxed{\Delta_t=-\eta_t\,g_t.}
 $$
 
-This is **SGD without momentum or weight decay**. For matrix parameters, use the Frobenius norm and obtain $\Delta W_t=-\eta_tG_t$. The stochastic part concerns how we estimate the gradient; the Euclidean or Frobenius cost explains how that estimate becomes an increment.
+This is **SGD without momentum or weight decay**. "Stochastic" describes how the gradient is estimated; the $L_2$ ruler describes how that estimate becomes a step.
 
-#### Weighted L2 cost + historical statistics: Adam
+#### Adam: weighted $L_2$ ruler + penalty
 
 <div class="section-alias" id="7-adam-a-changing-coordinate-weighted-l2-geometry"></div>
 
-Choice 2 gave $\Delta_t=-\eta_tD_t^{-1}s_t$ for any fixed positive diagonal $D_t$. Adam makes a particular choice of both $s_t$ and $D_t$ from gradient history.
-
-Starting at $m_0=v_0=0$, define
+Adam uses the gradient history to build both the signal and the ruler. Starting from $m_0=v_0=0$,
 
 $$
 \begin{aligned}
 m_t&=\beta_1m_{t-1}+(1-\beta_1)g_t,\\
 v_t&=\beta_2v_{t-1}+(1-\beta_2)g_t^{\odot2},
 \end{aligned}
-\qquad 0\leq\beta_1,\beta_2<1.
-$$
-
-The first average is signed; the second uses elementwise squares and records a second raw moment, not a variance. Correct the zero-initialization weight sums:
-
-$$
-\widehat m_t=\frac{m_t}{1-\beta_1^t},\qquad
+\qquad
+\widehat m_t=\frac{m_t}{1-\beta_1^t},\quad
 \widehat v_t=\frac{v_t}{1-\beta_2^t}.
 $$
 
-Now choose the linear signal and movement metric:
+$m_t$ is a signed average of gradients, $v_t$ averages elementwise squares (a second raw moment, not a variance), and the denominators correct the bias from zero initialization. Then set
 
 $$
-\begin{aligned}
-s_t&=\widehat m_t,\\
-D_t&=\operatorname{diag}\left(\sqrt{\widehat v_{t,1}}+\varepsilon,\ldots,
-\sqrt{\widehat v_{t,d}}+\varepsilon\right),\qquad\varepsilon>0.
-\end{aligned}
+s_t=\widehat m_t,\qquad
+D_t=\operatorname{diag}\bigl(\sqrt{\widehat v_t}+\varepsilon\bigr),\quad\varepsilon>0,
 $$
 
-Substitute them into the weighted-norm solution from Choice 2. Coordinate by coordinate, it becomes
+and plug into the weighted-$L_2$ result $-\eta_tD_t^{-1}s_t$. Coordinatewise,
 
 $$
-\boxed{\Delta_{t,i}=-\eta_t
+\boxed{\Delta_{t,i}=-\eta_t\,
 \frac{\widehat m_{t,i}}{\sqrt{\widehat v_{t,i}}+\varepsilon}.}
 $$
 
-This recovers Adam without weight decay; the historical statistics are the standard choices in [Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980). The norm interpretation is exact with those statistics fixed during the local minimization. It does not imply that $D_t$ is the loss Hessian or that Adam uses a fixed norm throughout training.
+This is Adam without weight decay ([Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980)). The interpretation is exact when $D_t$ is held fixed within a step; it does not mean $D_t$ is the Hessian, and the ruler itself keeps changing during training.
 
-Adam is also not simply the $L_\infty$ sign rule from Section 5. Its first update is approximately sign-shaped when each nonzero gradient is large relative to $\varepsilon$, but later its numerator and denominator summarize histories. The signed average can even point against the current gradient.
+There is also a link to $L_\infty$. At the first step $\widehat m_1=g_1$ and $\widehat v_1=g_1^{\odot2}$, so $\Delta_{1,i}=-\eta_1g_{1,i}/(\lvert g_{1,i}\rvert+\varepsilon)\approx-\eta_1\operatorname{sign}(g_{1,i})$, close to the $L_\infty$ direction. After that, numerator and denominator both summarize history, and the update is no longer a simple sign.
 
-#### Spectral budget + matrix momentum: Muon's core
+#### Muon: spectral ruler + hard budget
 
 <div class="section-alias" id="8-muon-from-a-spectral-budget-to-a-matrix-update"></div>
 
-Choice 3 gave $-rUV^\top$ for a fixed matrix signal with compact SVD $U\Sigma V^\top$. Apply that operation to a matrix momentum signal:
+Muon acts on matrix parameters, and its signal is matrix momentum:
 
 $$
-B_t=\mu B_{t-1}+(1-\mu)G_t,\qquad
-B_0=0,\quad0\leq\mu<1.
+B_t=\mu B_{t-1}+(1-\mu)G_t,\qquad B_0=0,\quad0\leq\mu<1.
 $$
 
-If $B_t=U_t\Sigma_tV_t^\top$, the ideal spectral-budget solution is
+If $B_t=U_t\Sigma_tV_t^\top$, the spectral ruler with a hard budget gives
 
 $$
-\boxed{\Delta W_t=-r_tU_tV_t^\top.}
+\boxed{\Delta W_t=-r_t\,U_tV_t^\top.}
 $$
 
-This is the geometric connection to Muon: the momentum matrix's singular directions are retained, while its nonzero singular values are replaced by one before applying a step scale. It is a matrix operation, not an elementwise sign.
+That is: keep the singular directions of the momentum matrix and set all its nonzero singular values to the same size $r_t$. Because the budget is hard, every step has spectral norm exactly $r_t$, regardless of the gradient's size.
 
-Practical Muon uses a short Newton–Schulz iteration to approximate this operation on a momentum-based update; see [Keller Jordan's original description](https://kellerjordan.github.io/posts/muon/). A schematic momentum version is
+Real Muon approximates $U_tV_t^\top$ with a few Newton–Schulz iterations instead of an explicit SVD; see [Keller Jordan's original write-up](https://kellerjordan.github.io/posts/muon/). A schematic full update is
 
 $$
-W_t=(1-\eta_t\lambda)W_{t-1}
--\eta_t s_{m,n}\operatorname{Ortho}(B_t).
+W_t=(1-\eta_t\lambda)W_{t-1}-\eta_t\,s_{m,n}\operatorname{Ortho}(B_t),
 $$
 
-Here $\lambda\geq0$ is decoupled weight decay, $s_{m,n}$ is an implementation-dependent shape scaling, and ideally $\operatorname{Ortho}(B_t)=U_tV_t^\top$. In that idealization, the movement radius is $r_t=\eta_t s_{m,n}$ for a positive shape scale. A finite numerical iteration need not return the exact SVD product.
+where $\lambda\geq0$ is decoupled weight decay, $s_{m,n}$ is an implementation-dependent shape scale, and ideally $\operatorname{Ortho}(B_t)=U_tV_t^\top$, which corresponds to $r_t=\eta_ts_{m,n}$. Nesterov-style momentum, shape scaling, weight decay and the numerical approximation are all choices made outside the norm argument. Also, it is the update that gets orthogonalized; the weight matrix itself does not become orthogonal.
 
-Implementations may use a Nesterov-style combination instead of $B_t$. Momentum, shape scaling, decay, and numerical approximation are additional choices beyond the norm argument. The spectral problem explains the core direction; it does not uniquely specify every Muon implementation. Orthogonalizing an update also does not make the updated weight matrix itself orthogonal.
-
-#### The same descent template, with different choices
+#### All three in one table
 
 <div class="section-alias" id="9-put-sgd-adam-and-muon-in-the-same-picture"></div>
 
-<div class="table-scroll" role="region" aria-label="Optimizer geometry comparison" tabindex="0">
+<div class="table-scroll" role="region" aria-label="Optimizer comparison" tabindex="0">
 
-| Norm and movement rule | Linear signal | Derived increment | Optimizer connection |
-| :--- | :--- | :--- | :--- |
-| Euclidean or Frobenius, squared cost | Current stochastic gradient $g_t$ | $-\eta_tg_t$ | Plain SGD |
-| Coordinate-weighted $L_2$, squared cost | Historical average $\widehat m_t$, with Adam's $D_t$ | $-\eta_tD_t^{-1}\widehat m_t$ | Adam, with state fixed |
-| Matrix spectral norm, hard budget | Matrix momentum $B_t=U_t\Sigma_tV_t^\top$ | $-r_tU_tV_t^\top$ | Ideal Muon core |
+| Optimizer | Linear signal | Ruler | Step rule | Update |
+| :--- | :--- | :--- | :--- | :--- |
+| SGD | Current gradient $g_t$ | $L_2$ / Frobenius | Penalty: length tracks the gradient | $-\eta_tg_t$ |
+| Adam | Running average $\widehat m_t$ | Weighted $L_2$, $D_t$ from $\widehat v_t$ | Penalty: length tracks the gradient | $-\eta_tD_t^{-1}\widehat m_t$ |
+| Muon (idealized) | Matrix momentum $B_t$ | Spectral | Hard budget: fixed length | $-r_tU_tV_t^\top$ |
 
 </div>
 
-The logic runs from **a local descent problem, to a choice of movement norm, to the resulting increment, and then to an optimizer's choices of signal and step size**. The three methods differ in their geometry, but also in how they construct the information that geometry acts on. The table compares those choices; it does not rank training performance or equate step sizes across different norms.
+The whole chain is: **the linear model is only locally trustworthy → limit the step with a ruler → the ruler sets the direction and the learning rate sets the length → the optimizer decides what signal the ruler acts on**. The table compares those choices; it does not rank training performance.
 
-Finally, this is a local calculation. A direction $d$ with $g^\top d<0$ decreases the same differentiable loss for sufficiently small positive steps, but a large step can still increase it. A minibatch gradient need not decrease the full-data loss, and historical momentum need not decrease the current batch loss. The norm argument explains a proposed update, while its finite-step behavior still needs to be checked.
+Finally, this is still a local calculation. The upper-bound guarantee holds only when the gradient really is $L$-smooth and $\eta\leq1/L$. A minibatch gradient need not decrease the full-data loss, and momentum need not decrease the current batch's loss. The norm argument explains where a step comes from; how it behaves at finite step sizes still has to be checked by experiment.

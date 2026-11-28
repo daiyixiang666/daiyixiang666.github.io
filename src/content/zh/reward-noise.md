@@ -3,50 +3,76 @@ title: "当奖励模型说谎时"
 description: "假阳性、假阴性，以及它们对 GRPO、Flow-GRPO 和 DiffusionNFT 的影响：从双动作 bandit 到手写数字生成。"
 ---
 
-每一条 RL 微调流水线都依赖一个时而出错的奖励模型（reward model）。验证器会放过错误的证明；分类器会把 5 认成 3；偏好模型会漏掉正确答案，给它打零分。人们自然会担心：训练会不会因此走到错误的地方去？
+RL 微调用的奖励模型总会出错：验证器放过错误的证明，分类器把 5 认成 3，偏好模型给正确答案打零分。问题是，这些错误会不会让训练收敛到错误的地方。
 
-答案取决于两件事：奖励模型犯的是哪一类错误，以及消费这个奖励的是哪种算法。本文从能够精确回答这个问题的最小模型出发，然后逐步加入真实系统中具备的要素：KL 正则化、组归一化优势（group-normalised advantage）、奖励加权（negative-aware）更新、多类别，以及依赖于样本的错误。最后，我用 78 组在 MNIST 手写数字上训练 flow 模型的实验来检验这些预测。大部分预测成立。不成立的那些才是真正有意思的部分：第 7 节将每一处偏差追溯到理论中的某个具体简化，并加以修正。
+答案取决于两件事：奖励模型犯的是哪类错误，以及用这个奖励的是哪种算法。本文先在一个只有两个动作的玩具模型上把问题算清楚，再逐步加入 KL 正则、GRPO 的组归一化、DiffusionNFT 的正负分支损失、多类别和依赖样本的错误。最后用 MNIST 上的 78 组 flow 模型实验检验这些结论，再用 42 组后续实验检验实验后修正的理论。
 
-## 1. 双动作模型
+文中带框的是主要结论，按编号排列；推导默认折叠，点开可看。
 
-策略只有两个输出：$a=1$（正确）和 $a=0$（错误）。记 $p=\pi_\theta(a=1)=\sigma(\theta)$。真实奖励为 $r(a)=\mathbb 1[a=1]$，但我们只能观测到一个带噪的二值奖励 $R$，满足
+<div class="note">
+
+**先说结论**
+
+1. 与样本无关的噪声只通过信号差 $\Delta=1-\mathrm{FP}-\mathrm{FN}$ 起作用（[结论 1](#r1)）。
+2. 不加 KL 时，策略梯度的终点不变，速度乘以 $\Delta$（[结论 2](#r2)）。
+3. 加 KL 后终点向参考策略移动，等价于 KL 系数变成 $\beta/\Delta$（[结论 3](#r3)）；GRPO 的组归一化让 FN 比 FP 更能拉住策略（[结论 4](#r4)）。
+4. DiffusionNFT 的最优解由一个协方差项决定，在总体层面上和策略梯度一样只看 $\Delta$（[结论 5](#r5)）；但它还有一个自洽项，平均奖励低于 ½ 时会放大模型自身误差，这解释了原始奖励 NFT 在 FN 下崩成空白图像（[结论 6](#r6)）。
+5. 奖励模型把某个错误类别排在正确类别前面时，所有算法都会跟过去（[结论 7](#r7)）。
+
+</div>
+
+## 1. 设定：一个会出错的奖励
+
+策略只有两个输出：$a=1$（正确）和 $a=0$（错误）。记 $p=\pi_\theta(a=1)=\sigma(\theta)$，其中 $\theta$ 是 logit。真实奖励为 $r(a)=\mathbb 1[a=1]$，但我们只能看到一个带噪的二值奖励 $R$：
 
 $$
 P(R=1\mid a=0)=\mathrm{FP},\qquad P(R=0\mid a=1)=\mathrm{FN}.
 $$
 
-**假阳性**（false positive）给错误答案打满分，**假阴性**（false negative）给正确答案打零分。这些错误只与答案是否正确有关，与其他一切因素无关，因此奖励模型在每一个错误输出上都同样不可靠。第 5 节会去掉这个假设。
+**假阳性**（FP）是给错误答案打 1，**假阴性**（FN）是给正确答案打 0。这里假设出错的概率只取决于答案对不对，与样本的其他细节无关。第 6 节会去掉这个假设。
 
-后面各节的全部内容都源自这一行：
+在这个设定下，带噪奖励的期望是
 
 $$
 \mathbb E[R\mid a]=\mathrm{FP}+\underbrace{(1-\mathrm{FP}-\mathrm{FN})}_{\Delta}\,r(a).
 $$
 
-**带噪奖励是真实奖励的仿射函数。** 截距是 FP，斜率是*信号差*（signal gap）$\Delta=1-\mathrm{FP}-\mathrm{FN}$。
+<details class="derive"><summary>推导</summary>
+
+$a=0$ 时 $R=1$ 的概率是 FP，所以 $\mathbb E[R\mid a=0]=\mathrm{FP}$。$a=1$ 时 $R=1$ 的概率是 $1-\mathrm{FN}$，所以 $\mathbb E[R\mid a=1]=1-\mathrm{FN}=\mathrm{FP}+(1-\mathrm{FP}-\mathrm{FN})$。两式合起来就是上面的形式，因为 $r(0)=0$，$r(1)=1$。
+
+</details>
+
+<div class="key" id="r1">
+
+带噪奖励是真实奖励的仿射函数：截距为 FP，斜率为**信号差** $\Delta=1-\mathrm{FP}-\mathrm{FN}$。截距对学习没有作用（基线会把它减掉），所以噪声对学习方向的影响只通过 $\Delta$。
+
+</div>
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-affine-mobile.svg" /><img src="/figures/rn-affine.svg" alt="错误答案与正确答案的期望观测奖励。干净奖励从 0 到 1。FP=0.3 把左端抬高到 0.3，FN=0.3 把右端压低到 0.7，两者同时存在时为 0.3 到 0.7。当 FP=FN=0.6 时，直线向下倾斜。" width="1000" height="560" /></picture>
 <figcaption>只要 Δ &gt; 0，噪声就不会改变两个动作的排序，只会压缩它们之间的差距。当 FP + FN &gt; 1 时，差距变号。</figcaption>
 </figure>
 
-于是有三种情形：
+按 $\Delta$ 的符号分三种情形：
 
 <div class="table-scroll" role="region" aria-label="三种情形" tabindex="0">
 
 | 条件 | 奖励模型偏好什么 |
 | :--- | :--- |
-| $\mathrm{FP}+\mathrm{FN}<1$ | 正确答案，但差距缩小为 $\Delta$ |
-| $\mathrm{FP}+\mathrm{FN}=1$ | 没有偏好：$R$ 与 $a$ 独立 |
-| $\mathrm{FP}+\mathrm{FN}>1$ | 错误答案 |
+| $\mathrm{FP}+\mathrm{FN}<1$（$\Delta>0$） | 正确答案，但差距缩小为 $\Delta$ |
+| $\mathrm{FP}+\mathrm{FN}=1$（$\Delta=0$） | 没有偏好：$R$ 与 $a$ 独立 |
+| $\mathrm{FP}+\mathrm{FN}>1$（$\Delta<0$） | 错误答案 |
 
 </div>
 
-一个 FP 和 FN 都高达 40% 的奖励模型很糟糕，但它依然指向正确的方向。
+所以一个 FP 和 FN 都是 40% 的奖励模型虽然很差，仍然指向正确方向。
 
-## 2. 普通策略梯度：终点相同，只是更慢
+**FP/FN 对称。** 后文反复用到这个说法。如果一个算法对噪声的反应只通过 $\Delta$，那么 FP 和 FN 可以互换：$(\mathrm{FP},\mathrm{FN})=(0.3,0)$ 和 $(0,0.3)$ 的 $\Delta$ 都是 0.7，训练行为完全相同。我们把这种性质称为 FP/FN 对称。下面会看到，普通策略梯度和 KL 正则满足它，GRPO 的组内标准差和原始奖励 NFT 的自洽项会打破它。
 
-在没有正则化时，目标函数为 $J(\theta)=\mathbb E_{a\sim\pi_\theta}[R]$。利用上面的仿射关系，
+## 2. 策略梯度：终点不变，速度乘以 Δ
+
+不加正则时，目标是 $J(\theta)=\mathbb E_{a\sim\pi_\theta}[R]$。由结论 1，
 
 $$
 J_{\text{noisy}}(\theta)=\mathrm{FP}+\Delta\,J_{\text{true}}(\theta),
@@ -54,45 +80,83 @@ J_{\text{noisy}}(\theta)=\mathrm{FP}+\Delta\,J_{\text{true}}(\theta),
 \nabla_\theta J_{\text{noisy}}=\Delta\,\nabla_\theta J_{\text{true}}.
 $$
 
-常数 FP 在梯度中消失了，反正 baseline 也会把它去掉。期望更新就是干净更新乘以 $\Delta$。对 logit 而言，$\dot\theta=\eta\,\Delta\,p(1-p)$。
+在双动作模型里，以学习率 $\eta$ 做梯度上升，logit 的期望动力学是
 
-由此可得：
+$$
+\dot\theta=\eta\,\Delta\,p(1-p).
+$$
 
-* **不动点相同。** 若 $\Delta>0$，两个目标都在 $p=1$ 处取得最大值。
-* **期望速度降为原来的 $\Delta$ 倍。** 把差距减半，就相当于把学习率减半。
-* **噪声更大。** 单个奖励的方差为 $m(1-m)$，其中 $m=\mathrm{FP}+\Delta p$。干净奖励的方差是 $p(1-p)$，随着策略变好会趋于零；带噪方差则不然：在 $p=1$ 时仍为 $\mathrm{FN}(1-\mathrm{FN})$。
+<details class="derive"><summary>推导：logit 的动力学</summary>
 
-在期望意义上，更新只依赖于 $\Delta$，所以在这里 FP 和 FN 可以互换：30% 的 FP 率与 30% 的 FN 率代价完全相同。
+$J_{\text{true}}(\theta)=P(a=1)=p=\sigma(\theta)$，而 $\sigma'(\theta)=\sigma(\theta)(1-\sigma(\theta))=p(1-p)$，所以 $\nabla_\theta J_{\text{noisy}}=\Delta\,p(1-p)$。
 
-## 3. GRPO 与组内标准差
+也可以从 REINFORCE 估计量直接算。$\nabla_\theta\log\pi(1)=1-p$，$\nabla_\theta\log\pi(0)=-p$，于是
 
-GRPO 并不直接使用 $R$。对于一组 $G$ 个样本，它使用
+$$
+\mathbb E\big[R\,\nabla_\theta\log\pi(a)\big]
+=p\,(1-\mathrm{FN})(1-p)+(1-p)\,\mathrm{FP}\,(-p)
+=\Delta\,p(1-p).
+$$
+
+减去任意常数基线 $b$ 不改变期望，因为 $\mathbb E[\nabla_\theta\log\pi(a)]=0$。
+
+</details>
+
+<div class="key" id="r2">
+
+不加 KL 时，只要 $\Delta>0$，策略梯度在带噪奖励下的终点仍是 $p=1$；期望更新是干净更新乘以 $\Delta$，相当于学习率乘以 $\Delta$。期望更新满足 FP/FN 对称：FP 30% 和 FN 30% 代价相同。
+
+</div>
+
+噪声还会让梯度估计更嘈杂。$R$ 是参数为 $m=\mathrm{FP}+\Delta p$ 的伯努利变量，方差为 $m(1-m)$。干净奖励的方差是 $p(1-p)$，策略变好时趋于零；带噪奖励在 $p=1$ 时仍有 $\mathrm{FN}(1-\mathrm{FN})$。
+
+## 3. GRPO：除以组内标准差
+
+GRPO 不直接用 $R$。对一组 $G$ 个样本，它用标准化后的优势
 
 $$
 A_i=\frac{R_i-\operatorname{mean}(R_{1:G})}{\operatorname{std}(R_{1:G})}.
 $$
 
-除以组内标准差，相当于把每次更新大致放大 $1/s$ 倍，其中 $s=\sqrt{m(1-m)}$。这部分抵消了 $\Delta$ 带来的减速：噪声压缩了奖励，归一化又把它们拉伸回来。但它无法完全抵消，因为 $s$ 衡量的是 $R$ 的总离散程度（包括噪声），而不仅仅是由动作引起的那一部分。
+组足够大时，组均值趋于 $m$，组标准差趋于 $s=\sqrt{m(1-m)}$，期望动力学变为
+
+$$
+\dot\theta=\eta\,\frac{\Delta}{s(p)}\,p(1-p),\qquad s(p)=\sqrt{m(1-m)},\; m=\mathrm{FP}+\Delta p.
+$$
+
+<details class="derive"><summary>推导：大组极限</summary>
+
+$G\to\infty$ 时 $A_i\to(R_i-m)/s$。$m$ 是常数基线，$1/s$ 是常数缩放，所以期望梯度就是第 2 节的结果除以 $s$：
+
+$$
+\mathbb E\big[A\,\nabla_\theta\log\pi(a)\big]=\frac{1}{s}\,\mathbb E\big[(R-m)\,\nabla_\theta\log\pi(a)\big]=\frac{\Delta\,p(1-p)}{s}.
+$$
+
+有限 $G$ 的情形见第 4.3 节。
+
+</details>
+
+噪声把奖励差距压缩为 $\Delta$，除以 $s$ 又把它放大回来一部分。但 $s$ 衡量的是 $R$ 的总离散程度，包括噪声本身，所以抵消不完全。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-curves-mobile.svg" /><img src="/figures/rn-curves.svg" alt="三种更新规则下，P(correct) 从 0.1 出发的模拟学习曲线，分别对应干净奖励、FP=0.3、FN=0.3 以及两者同时存在。所有运行都收敛到 1。在每个子图中，FP=FN=0.3 的曲线都最慢。在奖励加权规则下，FP=0.3 明显慢于 FN=0.3。" width="1300" height="400" loading="lazy" /></picture>
-<figcaption>双动作模型的 Monte Carlo 模拟（64 次运行，G = 8，从 p = 0.1 出发）。每次运行都到达了正确答案，只是速度不同。左：组均值 baseline。中：GRPO。右：向 π<sub>old</sub>·r 的奖励加权回归，这是我最初（错误地）对 DiffusionNFT 的建模方式；见第 7.1 节。</figcaption>
+<figcaption>双动作模型的 Monte Carlo 模拟：在 logit 上做 SGD，学习率 0.08，G = 8，64 次运行，从 p = 0.1 出发。左：组均值基线。中：GRPO。右：向 π<sub>old</sub>·r 的奖励加权回归，这是我最初对 DiffusionNFT 的（错误）建模，见第 5.3 节。</figcaption>
 </figure>
 
-下一张图的右侧子图在 FP 和 FN 的网格上测量了 GRPO 达到 $p=0.95$ 所需的步数。等高线沿反对角线分布：起主要作用的是 FP + FN，也就是又回到了 $\Delta$。
+下图右侧子图是 GRPO 在 FP、FN 网格上到达 $p=0.95$ 所需的步数。等高线沿反对角线分布，说明起主要作用的是 FP + FN，也就是 $\Delta$。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-heat-mobile.svg" /><img src="/figures/rn-heat.svg" alt="FP 和 FN 从 0 到 0.45 的三张热力图。信号差沿反对角线递减。几率因子 log((1-FN)/FP) 主要取决于 FP。模拟 GRPO 达到 0.95 所需的步数沿反对角线增长，与信号差一致。" width="1400" height="420" loading="lazy" /></picture>
-<figcaption>左：信号差 Δ，它决定策略梯度的速度。中：决定奖励加权更新速度的对数几率因子。右：模拟的 GRPO，其代价随 Δ 变化。</figcaption>
+<figcaption>左：信号差 Δ，决定策略梯度的速度。中：奖励加权回归的对数几率因子（第 5.3 节说明它不适用于 NFT）。右：模拟的 GRPO，代价随 Δ 变化。</figcaption>
 </figure>
 
-## 4. 终点真正发生移动的地方
+## 4. 加入 KL：终点开始移动
 
-普通策略梯度总是终止于 $p=1$，因此噪声只能让它变慢。有两个常见因素会改变这一点。
+不加正则时终点总是 $p=1$，噪声只影响速度。加入相对参考策略 $\pi_{\text{ref}}$ 的 KL 惩罚后，终点会移动。
 
-### 4a. KL 正则化
+### 4.1 原始奖励：等价于更大的 KL 系数
 
-加入相对于参考策略的反向 KL 惩罚后，目标 $\mathbb E_\pi[R]-\beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})$ 有闭式最优解
+目标 $\mathbb E_\pi[R]-\beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})$ 的最优解是
 
 $$
 \pi^*(a)\propto\pi_{\text{ref}}(a)\exp\!\big(\mathbb E[R\mid a]/\beta\big)
@@ -100,258 +164,323 @@ $$
 \operatorname{logit}p^*=\operatorname{logit}p_{\text{ref}}+\frac{\Delta}{\beta}.
 $$
 
-**加入 KL 后，奖励噪声等价于一个更大的 KL 系数 $\beta_{\text{eff}}=\beta/\Delta$。** 终点会向参考策略移动。它仍然只依赖于 $\Delta$，因此对原始奖励而言，FP 和 FN 依然可以互换。
+<details class="derive"><summary>推导</summary>
 
-GRPO 的归一化打破了这种对称性。在 logit 空间中，期望动力学为
+记 $q_a=\mathbb E[R\mid a]$。在 $\sum_a\pi(a)=1$ 的约束下最大化 $\sum_a\pi(a)q_a-\beta\sum_a\pi(a)\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}$，对 $\pi(a)$ 求导并令其为零，得到 $q_a-\beta\big(\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}+1\big)-\mu=0$，即 $\pi(a)\propto\pi_{\text{ref}}(a)e^{q_a/\beta}$。两个动作的对数几率之差为 $(q_1-q_0)/\beta=\Delta/\beta$。
+
+</details>
+
+<div class="key" id="r3">
+
+加入 KL 后，与样本无关的噪声等价于把 KL 系数从 $\beta$ 换成 $\beta_{\text{eff}}=\beta/\Delta$：终点向参考策略移动。它仍只依赖 $\Delta$，所以对原始奖励仍然 FP/FN 对称。
+
+</div>
+
+### 4.2 GRPO 的组归一化打破对称
+
+GRPO 加 KL 后，logit 的期望动力学为
 
 $$
-\dot\theta=p(1-p)\Big[\frac{\Delta}{s(p)}-\beta(\theta-\theta_{\text{ref}})\Big],
-\qquad s(p)=\sqrt{m(1-m)},\; m=\mathrm{FP}+\Delta p.
+\dot\theta=p(1-p)\Big[\frac{\Delta}{s(p)}-\beta(\theta-\theta_{\text{ref}})\Big].
 $$
 
-现在来看 $p\to1$ 时 $s$ 的行为：
+<details class="derive"><summary>推导：KL 项的梯度</summary>
 
-* 若 $\mathrm{FN}=0$，则 $m\to1$，$s\to0$。奖励推力 $\Delta/s$ 无界增长，最终压过线性的 KL 拉力。当 $\beta$ 低于某个临界值时，策略会饱和到 $p=1$，就像根本没有 KL 一样。干净奖励下同样会发生这种情况。
-* 若 $\mathrm{FN}>0$，则在接近收敛时 $s\ge\sqrt{\mathrm{FN}(1-\mathrm{FN})}$。推力保持有界，KL 项会在某个有限的 $p^*<1$ 处胜出。
+对伯努利策略，$\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})=p\log\frac{p}{p_{\text{ref}}}+(1-p)\log\frac{1-p}{1-p_{\text{ref}}}$。对 $p$ 求导得 $\operatorname{logit}p-\operatorname{logit}p_{\text{ref}}=\theta-\theta_{\text{ref}}$，再乘 $dp/d\theta=p(1-p)$。奖励项用第 3 节的结果。
+
+</details>
+
+奖励推力 $\Delta/s(p)$ 中的 $s(p)$ 打破了对称。FP 和 FN 互换时 $\Delta$ 不变，但 $s$ 在 $p\to1$ 附近的行为不同：
+
+* $\mathrm{FN}=0$ 时，$p\to1$ 意味着 $m\to1$，$s\to0$。奖励推力 $\Delta/s$ 无界增长，最终压过线性增长的 KL 拉力。当 $\beta$ 低于某个临界值时，策略饱和到 $p=1$，和没有 KL 一样。干净奖励也是如此。
+* $\mathrm{FN}>0$ 时，接近收敛处 $s\ge\sqrt{\mathrm{FN}(1-\mathrm{FN})}$，推力有界，KL 在某个 $p^*<1$ 处平衡它。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-kl-mobile.svg" /><img src="/figures/rn-kl.svg" alt="训练稳定时的 P(correct) 随 KL 系数（对数坐标）的变化。对原始奖励，任何具有相同 Delta 的噪声都给出同一条平滑下降的曲线。GRPO 在干净奖励和 FP=0.2 下一直保持在 1，直到 beta 约为 0.6 时才急剧下降。GRPO 在 FN=0.2 下平滑下降。" width="1000" height="590" loading="lazy" /></picture>
-<figcaption>KL 正则化期望动力学的终点，从 p<sub>ref</sub> = 0.1 出发。在 GRPO 归一化下，假阴性起到了正则化的作用：它们让组内标准差远离零，使 KL 项能够拉住策略。</figcaption>
+<figcaption>KL 正则化下期望动力学的终点（G → ∞），从 p<sub>ref</sub> = 0.1 出发。在 GRPO 归一化下，FN 让组内标准差远离零，KL 项因此能拉住策略。</figcaption>
 </figure>
 
-这是两类错误第一次表现出差异，而这种差异完全来自分母中的标准差。
+### 4.3 有限组大小的修正
 
-### 4b. 奖励加权与 negative-aware 更新（DiffusionNFT）
+<div class="note">
 
-DiffusionNFT 不使用策略梯度。它把奖励 $r\in[0,1]$ 看作样本是“好”样本的概率，并训练模型逼近正分布
-
-$$
-\pi^+(x)\propto\pi_{\text{old}}(x)\,r(x),
-$$
-
-同时显式地远离 $\pi^-(x)\propto\pi_{\text{old}}(x)(1-r(x))$。具体做法是构造隐式速度 $v^\pm=(1\mp\beta)v_{\text{old}}\pm\beta v_\theta$，并在前向过程上用 flow matching 训练。把带噪的二值奖励代入 $r$：
-
-$$
-\frac{\pi^+(1)}{\pi^+(0)}=\frac{\pi_{\text{old}}(1)}{\pi_{\text{old}}(0)}\cdot\frac{1-\mathrm{FN}}{\mathrm{FP}}.
-$$
-
-**完整的一步会把几率乘以 $(1-\mathrm{FN})/\mathrm{FP}$，这是一个比值，而不是差值。** 这非常不对称：
-
-<div class="table-scroll" role="region" aria-label="几率因子" tabindex="0">
-
-| FP | FN | $\Delta$（策略梯度） | $\frac{1-\mathrm{FN}}{\mathrm{FP}}$（奖励加权） |
-| ---: | ---: | ---: | ---: |
-| 0 | 0.5 | 0.5 | $\infty$ |
-| 0.5 | 0 | 0.5 | 2 |
-| 0.1 | 0.1 | 0.8 | 9 |
-| 0.3 | 0.3 | 0.4 | 2.3 |
+这一小节是看到 MNIST 结果之后补的。上面的分析预测干净奖励和仅 FP 会饱和到 100%，实验里没有出现（第 7.5 节）。
 
 </div>
 
-对于似然比式的更新，假阴性只是丢掉了一部分好样本，而假阳性则会污染正样本集合。学习曲线图的右侧子图体现了这一点：FP = 0.3 明显慢于 FN = 0.3。中间的热力图也显示代价主要取决于 FP。
+上面用的是 $G\to\infty$ 的标准差。组的大小有限时，一组样本全对，标准差为零，优势定义为零，而不是无穷大。在 $p=1$ 附近几乎每组都是这样，只有恰好含一个错误样本的组产生推力：这种组出现的概率约为 $G(1-p)$，每组推力约为 $1/\sqrt G$。总推力约为 $\sqrt G\,(1-p)$，与 KL 拉力 $\beta(1-p)(\theta-\theta_{\text{ref}})$ 同阶，所以在 $\theta\approx\theta_{\text{ref}}+\sqrt G/\beta$ 附近有一个有限的终点。
 
-这是我在跑任何实验之前的预测。它是错的，而且错的不只是细节。第 7 节会说明，几率比的图景错误地描述了 NFT 损失实际在优化的东西。
-
-## 5. 超越两个动作：噪声何时可被利用
-
-到目前为止，奖励模型在每个错误答案上犯错的程度都相同。真实的奖励模型并非如此。有两种推广很重要。
-
-**类别相关的错误。** 设有 $K$ 个输出，$q_c=\mathbb E[R\mid c]$，则普通策略梯度收敛到 $\arg\max_c q_c$，KL 最优解为 $\pi^*(c)\propto\pi_{\text{ref}}(c)e^{q_c/\beta}$。假设目标是 3，而分类器以概率 $\rho$ 把 8 认成 3：
-
-* 若 $\rho<1-\mathrm{FN}$，策略最终仍然画 3。加入 KL 时，8 会保留额外的概率质量，比其他任何错误数字都多。
-* 若 $\rho>1-\mathrm{FN}$，排序翻转，策略收敛到画 8。只需真实 3 上 20% 的 FN 率，加上 8 上 90% 的 FP 率，就足以发生这种情况。
-
-**样本相关的错误。** 对生成模型而言，“动作”是一张图像，错误率是一个函数 $\mathrm{FP}(x)$，而不是常数。这时 $\mathbb E[R\mid x]$ 不再是真实奖励的仿射函数，其最大值点也可能不同。在错误图像的集合内部，策略可以向奖励模型误判最严重的那些图像移动。这就是奖励攻击（reward hacking），上面所有的不动点结论都无法防止它，因为它们都依赖于“给定正确与否，噪声与 $x$ 独立”这一前提。
-
-对于“噪声会不会移动最优点？”这个问题，双动作模型的回答是：*不会*（普通 PG）、*向参考策略移动*（KL），或*取决于 FN*（GRPO + KL）。表达能力足够强的策略则给出第四个答案：*会，而且朝着奖励模型出错的方向移动*。
-
-## 6. MNIST 实验
-
-为了检验上述全部内容，我在 MNIST 上训练了一个小型无条件 rectified-flow UNet（50 个 epoch）。它的样本在各数字上接近均匀分布，其中 3 占 14–17%，接近玩具模型中的 $p_0=0.1$。随后我用 RL 微调它画 3，共 300 次迭代，每次迭代 128 个样本，每 16 个分为一组。一个 CNN oracle（测试准确率 98.8%）定义真实奖励 $\mathbb 1[\text{oracle says }3]$，训练奖励则是它的一个被污染的版本。每种配置用两个随机种子在一台笔记本 RTX 4060 上运行，共 78 次。
-
-我比较了三种算法：
-
-* **Flow-GRPO**：SDE 采样、逐步的高斯对数概率、组归一化优势、PPO clipping，以及相对于基础模型的 KL。
-* **DiffusionNFT**：使用归一化奖励的 negative-aware 前向过程损失，$r=\tfrac12+\tfrac12\operatorname{clip}(A/2,-1,1)$。
-* **DiffusionNFT-raw**：同样的损失，但直接把二值奖励当作最优性概率。
-
-代码、日志和逐次运行的结果表见 [`experiments/reward_noise_mnist`](https://github.com/daiyixiang666/daiyixiang666.github.io/tree/main/experiments/reward_noise_mnist)。
-
-### 与图像无关的噪声：终点相同、速度变慢，但有一个例外
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-curves-mobile.svg" /><img src="/figures/rn-mnist-curves.svg" alt="Flow-GRPO、使用归一化奖励的 DiffusionNFT 和使用原始奖励的 DiffusionNFT 在 300 次 RL 迭代中 3 的占比，分别对应干净奖励、FP=0.3、FN=0.3 以及两者同时存在。大多数曲线升向 1，FP=FN=0.3 最慢。原始奖励的 DiffusionNFT 在 FN=0.3 下，曲线在 0.6 附近停滞，随后在第 240 次迭代之后崩塌到约 0.05。" width="1300" height="400" loading="lazy" /></picture>
-<figcaption>oracle 标为 3 的样本占比。粗线为两个种子的平均，细线为单个种子。可与第 3 节的玩具模拟对比。</figcaption>
-</figure>
-
-对 Flow-GRPO，玩具模型的预测几乎完全成立。FP = 0.3 和 FN = 0.3 的 $\Delta$ 相同，代价也大致相同：3 的占比平均分别在第 180 和第 190 次迭代达到 0.9，而干净奖励是第 140 次。两者最终都在 0.96 以上。当 FP = FN = 0.3（$\Delta=0.4$）时，曲线到第 300 次迭代仍在上升（0.71 和 0.83）。归一化 DiffusionNFT 的表现相同，只是稍慢一点。
-
-**原始奖励的 DiffusionNFT 是例外，而且它失败的方向与第 4b 节的预测恰好相反。** FP = 0.3 时，它只比干净奖励稍慢（最终为 0.97）。FN = 0.3 时，它爬升到约 0.6，在那里停留约 100 次迭代，然后两个种子都崩塌了，到第 300 次迭代分别降到 0.07 和 0.04。样本网格展示了它崩塌*成了*什么：
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-grids-mobile.svg" /><img src="/figures/rn-mnist-grids.svg" alt="五个 8×8 的样本网格。干净奖励下的 Flow-GRPO 生成多样的 3。当 8 的奖励高于 3 时，Flow-GRPO 在一个种子中生成大多清晰的 8，在另一个种子中生成密集、潦草的形状。奖励翻转时的 Flow-GRPO 生成许多数字，但 3 很少。FN=0.3 下原始奖励的 DiffusionNFT 几乎全是空白的黑色方块，只有少数小的 3。" width="1600" height="400" loading="lazy" /></picture>
-<figcaption>最终样本。崩塌的运行生成空白画布，oracle 恰好把它们标为“1”。中间子图是 8 混淆实验的第二个种子：oracle 把其中 98% 的图像判为“8”，但很多图像人眼根本认不出来（第 7.4 节）。</figcaption>
-</figure>
-
-模型并没有漂移到另一个数字，而是把自己的输出擦掉了。在第 240 次迭代左右的平台期，约 40% 的样本已经是空白的，非 3 的那部分概率质量正是去了这里。所以原始 NFT 先是通过擦除来去掉错误数字，然后连 3 也擦掉了。KL 能减缓这一过程，但无法阻止它：加入 KL 后，终点为 0.49 和 0.67。
-
-第 7 节推导了这一现象的来源：NFT 更新中有一项，只要原始奖励的均值低于二分之一，就会放大模型自身的拟合误差。
-
-### 终点发生移动的情形
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-destination-mobile.svg" /><img src="/figures/rn-mnist-destination.svg" alt="五种奖励设置、三种算法下，最终 3 的占比（实心）和 8 的占比（斜线）。干净：几乎全是 3。FP=FN=0.45：3 的占比在 0.19 到 0.37 之间。FP=FN=0.6：3 降到 0.04 到 0.13，低于基础模型的 0.15。8 的奖励为 0.7：几乎全是 3。8 的奖励为 0.9 且 FN=0.3：83% 到 98% 是 8，3 很少。" width="1100" height="430" loading="lazy" /></picture>
-<figcaption>训练结束时，无 KL。虚线为基础模型中 3 的占比。</figcaption>
-</figure>
-
-关于符号和排序的预测全部成立，三种算法皆然：
-
-* **FP = FN = 0.6**（$\Delta<0$）：模型学会了*避开* 3。占比从 0.15 降到 0.04 至 0.13 之间。
-* **FP = FN = 0.45**（$\Delta=0.1$）：朝正确方向的微弱漂移，300 次迭代后在 0.19 到 0.37 之间。
-* **8 的奖励为 0.7**，低于真实 3 的 1.0：所有算法最终仍然画 3（0.93–0.996）。
-* **8 的奖励为 0.9 且 FN = 0.3**：此时 $q_8=0.9>q_3=0.7$，所有算法都收敛到 8（83–98%）。带噪奖励稳定在 0.87 左右，高于完美画 3 所能得到的 0.7。策略精确地优化了它被给定的目标。
-
-### KL：噪声把终点拉回，但 GRPO 的 FN 效应只部分可见
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-kl-mobile.svg" /><img src="/figures/rn-mnist-kl.svg" alt="各算法在四种奖励设置下，有无 KL 时最终 3 的占比。无 KL 时几乎每种设置都接近 1。有 KL 时，干净奖励最终约为 0.9 到 0.97，FP=0.3 和 FN=0.3 更低，8 混淆设置也更低。FN=0.3 下原始奖励的 DiffusionNFT 无 KL 时为 0.2，有 KL 时为 0.5 到 0.67。" width="1300" height="370" loading="lazy" /></picture>
-<figcaption>灰色：无 KL。紫色：有 KL（Flow-GRPO β = 0.04，NFT β = 0.1）。每种设置各两个种子。</figcaption>
-</figure>
-
-加入 KL 后，噪声把每个终点都拉回向基础模型，正如 $\beta_{\text{eff}}=\beta/\Delta$ 所预测的那样。对 Flow-GRPO，排序为干净 0.95 > 仅 FP 0.86 > 仅 FN 0.80，所以 FN 确实让策略离饱和最远。但第 4a 节还预测，即使有 KL，干净奖励和仅 FP 的情形也会一路冲到 100%，而在这个 $\beta$ 下、300 次迭代之内并没有发生。要么这个 $\beta$ 高于临界值，要么失控需要更长的时间。加入 KL 后，8 混淆设置保留了 6–13% 的 8，而干净奖励下只有 1–2%，这正是 $\pi_{\text{ref}}(c)e^{q_c/\beta}$ 的预测。
-
-### 弱奖励模型没有被攻击
-
-我原本预计，一个只用 300 个标签训练的 MLP（测试准确率 82%）给出的奖励会被利用：它的奖励持续上升，而 oracle 给出的奖励停滞不前。结果两者一起上升，所有算法在 oracle 上最终都达到 0.95–0.997。可能的原因是，这个弱模型恰好是一个很好的“3 检测器”：它把 78% 的真实 3 判为“3”，而对其他任何数字最多只有 9%。从一个只会画出合理数字的模型出发，赚取它的奖励最容易的方式就是画真正的 3。要实现攻击，需要找到偏离数据流形、又能骗过 MLP 的图像，而 300 个小步并没有找到。这是关于这个特定奖励模型和训练预算的结论，而不是普遍结论。
-
-### 记分卡
-
-<div class="table-scroll" role="region" aria-label="记分卡" tabindex="0">
-
-| 预测 | 结果 |
-| :--- | :--- |
-| 在策略梯度下，$\Delta$ 相同的 FP 和 FN 代价相同 | 成立（Flow-GRPO、归一化 NFT） |
-| FP 对奖励加权（原始 NFT）更新的伤害大于 FN | **错误**：FN 使原始 NFT 崩塌为空白图像（第 7.1–7.2 节） |
-| $\Delta<0$ 时学到错误答案 | 成立 |
-| 奖励高于目标的类别会占据主导 | 成立：收敛到 8 |
-| KL + 噪声使终点向参考策略移动 | 成立 |
-| 在 GRPO + KL 下，FN 让策略离饱和最远 | 排序成立；预测中干净奖励 / 仅 FP 的失控并未出现（第 7.3 节） |
-| 弱的学习型奖励会被攻击 | 在此奖励模型下没有发生（第 7.4 节） |
-
-</div>
-
-## 7. 理论与实验为何不一致
-
-有四个预测以不同的方式落空了。每一处偏差都能追溯到第 2–4 节中某个具体的简化。修正这些简化之后，既能解释数据，也能给出尚未检验的新预测（第 8 节）。
-
-<div class="table-scroll" role="region" aria-label="不一致之处" tabindex="0">
-
-| 不一致之处 | 导致它的简化 | 修正后的理论 |
-| :--- | :--- | :--- |
-| 原始 NFT：有害的是 FN 而非 FP | 把 NFT 当作“移向 $\pi_{\text{old}}\cdot r$” | NFT 的最优解是一个协方差，因此对 FP/FN 对称（7.1） |
-| 原始 NFT 崩塌为空白图像 | 假设旧模型能精确拟合自己的样本 | 系数为 $(2\bar r-1)/\beta$ 的自洽项在 $\bar r<\tfrac12$ 时放大误差（7.2） |
-| GRPO + KL 没有失控 | 组大小 $G\to\infty$ | 有限 $G$ 下推力有界，终点有限（7.3） |
-| 噪声对 Flow-GRPO 的减速小于 $\Delta$ | 普通 SGD 动力学 | Adam 和 clipping 会重新缩放梯度（7.5） |
-| 弱奖励没有被攻击 | 把“原则上可被利用”理解为“一定会被利用” | 攻击需要可达的假阳性（7.4） |
-
-</div>
-
-### 7.1 NFT 优化的是协方差，而不是似然比
-
-第 4b 节假设 NFT 的一步会把模型移到 $\pi^+\propto\pi_{\text{old}}\,r$，从而把几率乘以 $(1-\mathrm{FN})/\mathrm{FP}$。我们换个做法，直接逐点最小化实际的损失。在带噪点 $x_t$ 处，记 flow matching 的目标为 $u$，单样本损失为
-
-$$
-\ell(v)=r\,\big\|(1-\beta)v_{\text{old}}+\beta v-u\big\|^2+(1-r)\,\big\|(1+\beta)v_{\text{old}}-\beta v-u\big\|^2 .
-$$
-
-令期望梯度为零，得到 $\beta v=\mathbb E[(2r-1)u\mid x_t]+(1+\beta-2\bar r)\,v_{\text{old}}$，其中 $\bar r=\mathbb E[r\mid x_t]$。现在记 $\mathbb E[u\mid x_t]=v_{\text{old}}+\varepsilon$，其中 $\varepsilon(x_t)$ 表示旧模型与其*自身*样本的速度之间的差距。于是
-
-$$
-\boxed{\;v^*=v_{\text{old}}+\frac{2}{\beta}\operatorname{Cov}(r,u\mid x_t)+\frac{2\bar r-1}{\beta}\,\varepsilon\;}
-$$
-
-第一个修正项是有用的那一项。协方差在 $r$ 加上常数时保持不变，乘以系数时则线性缩放。在与图像无关的噪声下，$r=\mathrm{FP}+\Delta\cdot\mathbb 1[\text{correct}]+\text{noise}$，因此
-
-$$
-\operatorname{Cov}(r,u\mid x_t)=\Delta\cdot\operatorname{Cov}(\mathbb 1[\text{correct}],u\mid x_t).
-$$
-
-**在总体层面上，NFT 的行为与策略梯度相同：速度降为原来的 $\Delta$ 倍，且 FP 和 FN 可以互换。** 第 4b 节的几率比表格描述的是奖励加权回归，它只保留了正分支。NFT 还有一个负分支，两者合起来恰好像 baseline 一样消去了常数 FP 项。这与没有崩塌的运行结果吻合：归一化 NFT 在仅 FP 和仅 FN 时速度分别降为 0.78 和 0.79，两者同时存在时为 0.41（对应的 $\Delta$ 分别为 0.7、0.7、0.4）。FP = 0.3 时，原始 NFT 的速度降为 0.64。
-
-所以这次落空的前一半源于推导错误，而不是实验错误。
-
-**与 DiffusionNFT 论文的关系。** 上面方框中的等式是对论文自身最优性结论的扩展，而非取代。[DiffusionNFT 的定理 3.2](https://arxiv.org/abs/2509.16117) 指出，在数据和模型容量无限的条件下，最优解为 $v^*=v_{\text{old}}+\tfrac{2}{\beta}\Delta$，其中 $\Delta=\alpha(x_t)\,(v^+-v_{\text{old}})$。这里 $\alpha(x_t)$ 等于 $\bar r$，$v^+$ 是奖励加权分布 $\pi^+$ 的速度。论文的证明把 $v_{\text{old}}$ 取为旧策略样本的精确速度，也就是上文记号中的 $\varepsilon=0$。在这个假设下，$\bar r\,(v^+-\mathbb E[u\mid x_t])=\operatorname{Cov}(r,u\mid x_t)$，两个结果逐项一致。唯一新增的是 $\varepsilon$ 项，一旦去掉完美拟合的假设，它就会出现。而在实践中，这个假设从来不会精确成立：$v_{\text{old}}$ 是一个有限网络的 EMA，并且用粗粒度的采样器采样。（论文的式 3 把目标写成 $v_{\text{old}}+\tfrac1\beta\Delta$。对损失求导得到的是 $2/\beta$，与其定理 3.2 一致，所以 $1/\beta$ 看起来是笔误。这不影响本文的任何结论。）
-
-这一扩展关系到一个设计选择。论文对其奖励变换 $r=\tfrac12+\tfrac12\operatorname{clip}\!\big((r^{\text{raw}}-\text{mean})/Z,-1,1\big)$ 给出的动机是：视觉奖励是连续标量，而不是二值的最优性信号，同时也参照了 GRPO 的惯例。$\varepsilon$ 项还提供了一个稳定性方面的理由：减去组均值把 $\bar r$ 钉在 ½ 附近，从而关掉了那个原本会放大模型自身拟合误差的项。这是对论文配方的一种解读，而不是一个新算法：第 6 节表明，默认配方对我尝试过的所有与图像无关的噪声都是稳健的。
-
-一个尚未检验的推论：当一组中正样本很少时，clip 会破坏中心化。在 $G=16$、二值奖励用组内标准差归一化的情况下，一个正样本给出 $\bar r\approx0.47$，两个给出 $0.48$，三个给出 $0.50$。当 $\beta=1$ 时，这对应 $c\approx-0.06$，即轻微的放大，而且恰好发生在策略还很差的时候。所有归一化运行都没有显示出这种迹象，但非常稀疏的奖励、更大的组或更小的 $\beta$ 都会把情况推向这个方向。
-
-### 7.2 自洽项：为什么带 FN 的原始奖励会崩塌
-
-第二项把 $\varepsilon$（模型自身的拟合误差）乘以 $c=(2\bar r-1)/\beta$。更新之后，剩余误差为 $(c-1)\varepsilon$，因此反复更新时：
-
-* 当 $0<c<2$，即 $\tfrac12<\bar r<\tfrac12+\beta$ 时，误差缩小；
-* 当 $c<0$，即**平均奖励低于二分之一时**，误差被**放大**。
-
-直觉很简单。当大多数样本的 $r=0$ 时，损失主要是在把模型*推离*它自己的输出。推离自己的样本就是在“遗忘”（unlearning），而遗忘没有固定的目标。模型已有的任何误差都会被强化，而不是被纠正。
-
-把这一结论应用到实际运行上（$\beta=1$）。对原始奖励而言，$\bar r$ 就是奖励模型判为“是”的样本比例：
-
-<div class="table-scroll" role="region" aria-label="平均奖励" tabindex="0">
-
-| 噪声 | $\bar r$ 随 3 的占比 $p$ 的变化 | 低于 ½ 的区间 |
-| :--- | :--- | :--- |
-| 干净 | $p$ | $p<0.5$（短暂，仅在开始阶段） |
-| FP = 0.3 | $0.3+0.7p$ | $p<0.29$ |
-| FN = 0.3 | $0.7p$ | $p<0.71$ |
-| FP = FN = 0.3 | $0.3+0.4p$ | $p<0.5$ |
-| 归一化 / 中心化 $r$ | 每组都 $\approx 0.5$ | 从不明显低于 ½ |
-
-</div>
-
-FN 压低了 $\bar r$ 的上限，因此模型必须越过 $p=0.71$，训练才会变得能够自我纠正。FN 运行停滞在 $p\approx0.6$，此时 $\bar r\approx0.42<\tfrac12$，在放大区间里停留的时间足够长，最终分崩离析。归一化奖励使 $\bar r\approx\tfrac12$，此时 $c\approx0$：误差既不被纠正，也不被放大，这就是该变体稳定的原因。
-
-为了定量化，对所有 $c<0$ 的迭代累加每次迭代的放大量 $\log|1-c|$，并以 $\pi_{\text{old}}$ 跟随模型的速度（$1-0.9$）加权，计算时使用记录下来的平均奖励：
-
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-amp-mobile.svg" /><img src="/figures/rn-mnist-amp.svg" alt="累积误差放大指数与峰值后最大跌幅的散点图。所有从未变成空白的运行，指数都低于 5，比值接近 1。所有指数达到 10 及以上的运行都急剧下跌：主实验中指数约为 10 的 FN=0.3 运行跌到接近零，后续实验中指数为 20 到 24 的 FN=0.3 运行跌到零，指数为 21 到 24 的 FN=0.45 运行跌到约一半。" width="1000" height="560" loading="lazy" /></picture>
-<figcaption>累积放大指数 Σ<sub>c&lt;0</sub> 0.1·log|1−c| 与峰值后最深跌幅的关系，涵盖所有 β = 1 且学到了一些 3 的原始奖励 DiffusionNFT 运行。圆点：主实验，用于定义该指数。三角形：之后运行的后续实验。</figcaption>
-</figure>
-
-在主实验中，每个健康运行的指数至多为 3.3，而两个崩塌运行都在 10 左右。我是在看到这些运行之后才定义这个指数的，所以真正的检验在后续实验。在后续实验中，干净奖励、FP = 0.3、FN = 0.1 或 FN = 0.2 下的全部 12 个原始奖励运行，指数都低于 4.7，且从未崩塌；FN = 0.3 或 0.45 下的全部 6 个运行，指数都达到 20 或以上，并失去了至少一半的 3。
-
-该指数能说明放大区间*是否*持续得足够久、足以产生影响，但不能说明结果有多糟：FN = 0.45 的跌幅比单看指数所暗示的更大，之后又部分恢复（第 8 节）。它也无法解释*为什么最终状态是空白画布*，因为理论只说误差会增长，而没说朝哪个方向增长。一个可能的原因是：负样本是各种各样的数字和 3，它们在“哪里没有墨迹”上意见一致，而正样本在“哪里有墨迹”上意见不一。这一点我还没有验证。
-
-### 7.3 GRPO 的失控是大组极限下的假象
-
-第 4a 节发现，当 FN = 0 时组内标准差 $s\to0$，于是推力 $\Delta/s$ 压过 KL 拉力。那个计算用的是期望标准差，也就是 $G\to\infty$ 的极限。对有限的组，所有样本都正确的组优势为*零*，而不是无穷大。在 $p=1$ 附近，几乎每个组都是这样。唯一产生推力的是只含一个错误样本的组，其出现概率约为 $G(1-p)$，带来的推力约为 $1/\sqrt G$。所以总推力约为 $\sqrt G\,(1-p)$。这与 KL 拉力 $\beta(1-p)(\theta-\theta_{\text{ref}})$ 同阶，因此在 $\theta_{\text{ref}}+\sqrt G/\beta$ 附近存在一个有限的终点。
-
-通过枚举所有可能的组结果，精确计算 $G=16$ 时 GRPO 的期望更新：
+枚举 $G=16$ 时所有可能的组结果，精确计算期望更新，得到终点 $p^*$：
 
 <div class="table-scroll" role="region" aria-label="有限 G" tabindex="0">
 
 | $\beta$ | 干净，$G{=}\infty$ | 干净，$G{=}16$ | FP 0.3，$G{=}\infty$ | FP 0.3，$G{=}16$ | FN 0.3，$G{=}\infty$ | FN 0.3，$G{=}16$ |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.5 | 1（失控） | 0.996 | 1（失控） | 0.946 | 0.744 | 0.708 |
+| 0.5 | 1（饱和） | 0.996 | 1（饱和） | 0.946 | 0.744 | 0.708 |
 | 1.0 | 0.571 | 0.535 | 0.424 | 0.399 | 0.445 | 0.423 |
 
 </div>
 
-当 $G=16$ 时，没有任何情形失控，而在中等的 $\beta$ 下，排序变为干净 > FP > FN。这正是 Flow-GRPO + KL 所表现出的排序（0.95 > 0.86 > 0.80），而无限组理论预测的是干净 = FP = 1。FN 效应本身在有限 $G$ 下依然存在；改变的是 FP 不再与干净奖励一同饱和。bandit 中的 $\beta$ 与 Flow-GRPO 的逐步高斯 KL 处于不同的尺度，所以只能比较排序，不能比较具体数值。
+<div class="key" id="r4">
 
-### 7.4 可被利用不等于被利用
+GRPO 加 KL 时，FN 让策略离饱和最远，FP/FN 对称被组内标准差打破。在有限组大小下没有任何情形饱和，中等 $\beta$ 下终点排序为干净 > 仅 FP > 仅 FN。
 
-第 5 节说，样本相关的错误*允许*奖励攻击发生。要让它*真正发生*，还需要一个条件：高假阳性率的图像必须在优化器找到真正目标之前就能被它到达。弱 MLP 把 78% 的真实 3 判为“3”，但对其他任何数字最多只有 9%。从一个只会画类数字图像的模型出发，沿其奖励上升最陡的方向就是画 3，而 oracle 也认可这些 3。确实存在的那些假阳性需要流形之外的图像，而从自然图像先验出发的 300 个小步不会走到那里。要观察到攻击，要么奖励模型在*流形上*的图像上有很高的 FP（如 8 混淆实验），要么训练足够长、足够激进，以至于离开流形。
+</div>
 
-不过，8 混淆实验中有一个小小的反例，尽管它攻击的是 oracle 而不是弱模型。在 Flow-GRPO 的两个种子之一中，最终图像是密集、反复描画的形状，人很难辨认，但 oracle 把其中 98% 标为“8”。奖励只检查 oracle 的 top-1 标签，而对 CNN 来说，浓重的墨迹加上闭合的圈就会被判为 8。从 3 到 8 的路径也会经过一些混合形态，因为把 3 的左侧封闭就成了 8。同一奖励下的另一个种子以及两个 DiffusionNFT 变体都画出了可辨认的 8，所以这并不是系统性现象。但这确实意味着第 6 节中“8 的占比”是 oracle 的判断，而不是人的判断：这里的每个指标都由同时定义奖励的那个分类器来衡量，所以除非亲自去看样本，否则对 oracle 的攻击是不可见的。
+## 5. DiffusionNFT
 
-### 7.5 速度：Δ 方向正确，但优化器压缩了它
+DiffusionNFT 不用策略梯度，而是直接在前向加噪过程上做 flow matching。本节先推出它的损失在总体层面的最优解，再分别看最优解里的两项。
+
+<div class="note">
+
+**这一节是实验后修正过的理论。** 跑实验之前，我把 NFT 当成“把模型移向 $\pi_{\text{old}}\cdot r$”，并据此预测 FP 比 FN 伤害更大。实验结果恰好相反（第 7.2 节）。下面的推导是在看到结果之后做的，原来的错误预测放在第 5.3 节末尾。
+
+</div>
+
+### 5.1 损失函数
+
+记 $v_{\text{old}}$ 为采样用的旧模型速度，$v$ 为正在训练的模型速度，$\lambda>0$ 为步长参数（论文里记作 $\beta$，这里换个字母，免得和 KL 系数混淆）。NFT 构造两个隐式速度
+
+$$
+v^+=(1-\lambda)v_{\text{old}}+\lambda v,\qquad v^-=(1+\lambda)v_{\text{old}}-\lambda v .
+$$
+
+对每个样本 $x_0$ 和它的奖励 $r\in[0,1]$，取 $t\sim U(0,1)$、$\epsilon\sim\mathcal N(0,I)$，令 $x_t=(1-t)x_0+t\epsilon$，flow matching 的目标为 $u=\epsilon-x_0$。单样本损失是
+
+$$
+\ell(v)=r\,\big\|v^+-u\big\|^2+(1-r)\,\big\|v^--u\big\|^2 .
+$$
+
+直观上，奖励为 1 的样本把 $v^+$ 拉向它，奖励为 0 的样本把 $v^-$ 拉向它。由于 $v^-$ 里 $v$ 的符号相反，后者等价于把 $v$ 推离它。
+
+### 5.2 最优解
+
+固定 $x_t$，对 $\ell$ 关于 $v$ 求期望并取最小值，得到
+
+$$
+\boxed{\;v^*=v_{\text{old}}+\frac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t)+\frac{2\bar r-1}{\lambda}\,\varepsilon\;}
+$$
+
+其中 $\bar r=\mathbb E[r\mid x_t]$，$\varepsilon=\mathbb E[u\mid x_t]-v_{\text{old}}$ 是旧模型对**它自己的样本**的拟合误差。若 $v_{\text{old}}$ 恰好是旧策略样本的精确速度，则 $\varepsilon=0$。
+
+<details class="derive"><summary>推导</summary>
+
+对 $v$ 求导：$\partial\ell/\partial v=2\lambda\,r\,(v^+-u)-2\lambda\,(1-r)(v^--u)$。在 $x_t$ 处取条件期望并令其为零：
+
+$$
+\mathbb E\big[r\,(v^+-u)\big]=\mathbb E\big[(1-r)(v^--u)\big].
+$$
+
+$v$ 和 $v_{\text{old}}$ 在给定 $x_t$ 时是常数。展开两边：
+
+$$
+\bar r(1-\lambda)v_{\text{old}}+\bar r\lambda v-\mathbb E[ru]
+=(1-\bar r)(1+\lambda)v_{\text{old}}-(1-\bar r)\lambda v-\mathbb E[(1-r)u].
+$$
+
+把含 $v$ 的项移到左边：
+
+$$
+\lambda v=(1+\lambda-2\bar r)\,v_{\text{old}}+\mathbb E[(2r-1)u].
+$$
+
+再用 $\mathbb E[ru]=\operatorname{Cov}(r,u)+\bar r\,\mathbb E[u]$ 和 $\mathbb E[u]=v_{\text{old}}+\varepsilon$：
+
+$$
+\mathbb E[(2r-1)u]=2\operatorname{Cov}(r,u)+(2\bar r-1)(v_{\text{old}}+\varepsilon).
+$$
+
+代回去，$v_{\text{old}}$ 的系数变成 $(1+\lambda-2\bar r)+(2\bar r-1)=\lambda$，两边除以 $\lambda$ 即得方框中的式子。
+
+</details>
+
+最优解在 $v_{\text{old}}$ 的基础上加了两项：协方差项和自洽项。
+
+### 5.3 协方差项：和策略梯度一样只看 Δ
+
+协方差在 $r$ 加常数时不变，在 $r$ 乘系数时线性缩放。在与样本无关的噪声下，$\mathbb E[r\mid x_0]=\mathrm{FP}+\Delta\cdot\mathbb 1[x_0\text{ 正确}]$，翻转本身与 $u$ 无关，所以
+
+$$
+\operatorname{Cov}(r,u\mid x_t)=\Delta\cdot\operatorname{Cov}\big(\mathbb 1[\text{正确}],u\mid x_t\big).
+$$
+
+<div class="key" id="r5">
+
+DiffusionNFT 的有效更新是 $\frac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t)$。在总体层面上它和策略梯度一样：速度乘以 $\Delta$，FP/FN 对称。
+
+</div>
+
+正分支和负分支合起来，像基线一样消掉了常数 FP。没崩塌的运行和这一点吻合：归一化 NFT 在仅 FP、仅 FN、两者同时存在时的速度分别是干净奖励的 0.78、0.79 和 0.41，对应的 $\Delta$ 为 0.7、0.7、0.4（第 7.3 节）。
+
+<div class="note">
+
+**我最初的错误预测。** 实验前我只看了正分支，把 NFT 的一步当成移向 $\pi^+\propto\pi_{\text{old}}\cdot r$。代入二值奖励，几率会乘以 $(1-\mathrm{FN})/\mathrm{FP}$：FP = 0.5、FN = 0 时因子为 2，FP = 0、FN = 0.5 时为无穷大。由此预测 FP 的伤害远大于 FN（第 3 节两张图中的“奖励加权”子图）。这个模型漏掉了负分支，而负分支恰好提供了基线。
+
+</div>
+
+### 5.4 自洽项：平均奖励低于 ½ 时放大误差
+
+第二项把旧模型的拟合误差 $\varepsilon$ 乘以 $c=(2\bar r-1)/\lambda$。旧模型更新到 $v^*$ 之后，剩余误差为
+
+$$
+\mathbb E[u\mid x_t]-v^*=(1-c)\,\varepsilon-\tfrac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t).
+$$
+
+反复迭代时，误差每步乘以 $(1-c)$：
+
+* $0<c<2$，即 $\tfrac12<\bar r<\tfrac12+\lambda$ 时，$|1-c|<1$，误差缩小；
+* $c<0$，即 $\bar r<\tfrac12$ 时，$|1-c|>1$，误差被放大。
+
+当大多数样本的 $r=0$ 时，损失主要在把模型推离它自己的输出。推离没有固定的目标，模型已有的误差会被强化而不是被纠正。
+
+<div class="key" id="r6">
+
+原始奖励 NFT 的自洽项在平均奖励 $\bar r<\tfrac12$ 时放大模型自身的拟合误差。FN 会压低 $\bar r$，所以它会打破 FP/FN 对称：带 FN 的原始奖励 NFT 会崩塌，带同样 FP 的不会。组归一化把 $\bar r$ 固定在 ½ 附近，因而稳定。
+
+</div>
+
+$\lambda=1$ 时 $c=2\bar r-1$，不稳定的条件就是 $\bar r<\tfrac12$。对原始二值奖励，$\bar r$ 就是奖励模型判为“是”的样本比例，设当前 3 的占比为 $p$：
+
+<div class="table-scroll" role="region" aria-label="平均奖励" tabindex="0">
+
+| 噪声 | $\bar r$ | 不稳定区间（$\bar r<\tfrac12$） |
+| :--- | :--- | :--- |
+| 干净 | $p$ | $p<0.5$（只在训练开头） |
+| FP = 0.3 | $0.3+0.7p$ | $p<0.29$ |
+| FN = 0.3 | $0.7p$ | $p<0.71$ |
+| FP = FN = 0.3 | $0.3+0.4p$ | $p<0.5$ |
+| 归一化 / 组内中心化 | 每组都约为 0.5 | 基本不进入 |
+
+</div>
+
+FN 压低了 $\bar r$ 的上限：FN = 0.3 时，模型要越过 $p=0.71$ 才能离开不稳定区间，而 FP = 0.3 只需越过 0.29。
+
+### 5.5 和 DiffusionNFT 论文的关系
+
+[DiffusionNFT 的定理 3.2](https://arxiv.org/abs/2509.16117) 给出：在数据和模型容量无限时，最优解为 $v^*=v_{\text{old}}+\tfrac{2}{\beta}\,\alpha(x_t)\,(v^+_{\text{pos}}-v_{\text{old}})$，其中 $\alpha(x_t)=\bar r$，$v^+_{\text{pos}}$ 是奖励加权分布 $\pi^+$ 的速度。论文的证明把 $v_{\text{old}}$ 取为旧策略样本的精确速度，即 $\varepsilon=0$。在这个假设下 $\bar r\,(v^+_{\text{pos}}-\mathbb E[u\mid x_t])=\operatorname{Cov}(r,u\mid x_t)$，两个结果一致。上面的式子只多了 $\varepsilon$ 项，它在去掉完美拟合假设时出现。实际中 $v_{\text{old}}$ 是有限网络的 EMA，又用粗粒度采样器采样，这个假设不会精确成立。
+
+<details class="derive"><summary>附注：论文式 3 的系数</summary>
+
+论文式 3 把目标写成 $v_{\text{old}}+\tfrac1\beta\Delta$。对损失求导得到的是 $2/\beta$，与定理 3.2 一致，所以 $1/\beta$ 应该是笔误。这不影响本文的结论。
+
+</details>
+
+论文用组归一化的奖励 $r=\tfrac12+\tfrac12\operatorname{clip}\!\big((r^{\text{raw}}-\text{mean})/Z,-1,1\big)$，给出的理由是视觉奖励是连续标量，同时沿用 GRPO 的做法。$\varepsilon$ 项提供了另一个理由：减去组均值把 $\bar r$ 固定在 ½ 附近，相当于关掉自洽项。
+
+一个未检验的推论：组内正样本很少时，clip 会让中心化失效。$G=16$、二值奖励用组内标准差归一化时，一个正样本给出 $\bar r\approx0.47$，两个给出 0.48，三个给出 0.50。$\lambda=1$ 时 $c\approx-0.06$，是轻微的放大，而且正好发生在策略还很差的时候。本文的归一化运行没有出现这种迹象，但更稀疏的奖励、更大的组或更小的 $\lambda$ 会往这个方向推。
+
+### 5.6 为什么还要看原始奖励 NFT
+
+论文默认用归一化奖励，所以原始奖励 NFT 不是论文的推荐配置。本文仍然把它当作一个独立的算法来测，有两个原因：
+
+* 论文把 $r$ 解释为“样本是好样本的概率”。对 0/1 验证器奖励，直接把它当作 $r$ 是这个解释最字面的用法，也是最容易被直接采用的用法。
+* 它在理论上有一个具体问题，就是第 5.4 节的自洽项。原始奖励下 $\bar r$ 由奖励模型的通过率决定，可以长时间低于 ½。归一化奖励没有这个问题。
+
+所以如果用的是论文默认的归一化奖励，可以不必担心崩塌；原始奖励 NFT 的结果说明的是这种归一化为什么不能省。
+
+## 6. 超过两个动作：噪声什么时候能被利用
+
+前面的奖励模型在所有错误答案上犯错的程度都一样。真实的奖励模型不是这样，有两种推广。
+
+**类别相关的错误。** 设有 $K$ 个输出，$q_c=\mathbb E[R\mid c]$。普通策略梯度收敛到 $\arg\max_c q_c$，KL 最优解为 $\pi^*(c)\propto\pi_{\text{ref}}(c)e^{q_c/\beta}$。假设目标是 3，而奖励模型以概率 $\rho$ 给 8 打 1，同时在真实的 3 上有 FN：
+
+* 若 $\rho<1-\mathrm{FN}$，策略最终仍画 3。加 KL 时，8 会比其他错误数字多保留一些概率质量。
+* 若 $\rho>1-\mathrm{FN}$，排序翻转，策略收敛到 8。FN = 0.2、$\rho=0.9$ 就够了。
+
+<div class="key" id="r7">
+
+奖励模型把某个错误类别排在正确类别之前（$q_{\text{错}}>q_{\text{对}}$）时，策略会收敛到那个错误类别。
+
+</div>
+
+**样本相关的错误。** 对生成模型，“动作”是一张图像，错误率是一个函数 $\mathrm{FP}(x)$，不再是常数。此时 $\mathbb E[R\mid x]$ 不再是真实奖励的仿射函数，最大值点也可能不同：在错误图像内部，策略可以向奖励模型最容易误判的那些图像移动。这就是奖励攻击（reward hacking）。前面的结论都依赖“给定对错，噪声与 $x$ 无关”，所以都不能排除它。
+
+## 7. MNIST 实验
+
+### 7.1 实验设置
+
+<div class="table-scroll" role="region" aria-label="实验设置" tabindex="0">
+
+| 项目 | 设置 |
+| :--- | :--- |
+| 基础模型 | 无条件 rectified-flow UNet，在 MNIST 上训练 50 个 epoch。各数字大致均匀，3 占 14–17% |
+| 目标类别 | 数字 3 |
+| oracle | CNN 分类器，测试准确率 98.8% |
+| 真实奖励 | $\mathbb 1[\text{oracle 的 top-1 预测是 }3]$ |
+| 训练奖励 | 真实奖励按下表的噪声配置翻转后的 0/1 值 |
+| RL 训练 | 300 次迭代；每次 128 个样本，分为 8 组，每组 $G=16$；AdamW，学习率 $10^{-5}$，梯度范数裁剪到 1.0 |
+| 评估 | 每 10 次迭代用 20 步 ODE 采样 1000 张图，报告 oracle 判为 3 的比例（下文称“3 的占比”） |
+| 种子与硬件 | 每种配置 2 个种子，一台笔记本 RTX 4060，共 78 次运行 |
+
+</div>
+
+三种算法：
+
+* **Flow-GRPO**：10 步 SDE 采样（$\eta=0.7$），逐步高斯对数概率，组归一化优势，PPO clip 0.2。KL 为相对基础模型的逐步高斯 KL。
+* **DiffusionNFT（归一化）**：10 步 ODE 采样，第 5.1 节的损失，$\lambda=1$，$r=\tfrac12+\tfrac12\operatorname{clip}(A/2,-1,1)$，其中 $A$ 为组归一化优势。采样用的旧模型是训练模型的 EMA（每次迭代 $v_{\text{old}}\leftarrow0.9\,v_{\text{old}}+0.1\,v$）。“KL”是相对基础模型速度的 L2 锚定项 $\beta\|v-v_{\text{ref}}\|^2$。
+* **DiffusionNFT（原始）**：同上，但直接用 0/1 奖励作为 $r$。
+
+噪声配置。所有配置的目标都是 3。FP、FN 都按第 1 节的定义，与图像无关：
+
+<div class="table-scroll" role="region" aria-label="噪声配置" tabindex="0">
+
+| 配置 | FP | FN | $\Delta$ | 检验什么 | 是否也跑了 KL |
+| :--- | ---: | ---: | ---: | :--- | :---: |
+| 干净 | 0 | 0 | 1 | 基准 | 是 |
+| 仅 FP | 0.3 | 0 | 0.7 | FP/FN 对称（结论 2、5） | 是 |
+| 仅 FN | 0 | 0.3 | 0.7 | FP/FN 对称；GRPO+KL（结论 4） | 是 |
+| FP = FN = 0.3 | 0.3 | 0.3 | 0.4 | 速度随 $\Delta$ 变化 | 否 |
+| FP = FN = 0.45 | 0.45 | 0.45 | 0.1 | 信号几乎为零 | 否 |
+| FP = FN = 0.6 | 0.6 | 0.6 | −0.2 | $\Delta<0$ 时学反 | 否 |
+| 8 混淆 0.7 | 8 为 0.7，其余 0 | 0 | — | $q_8=0.7<q_3=1$，仍应画 3 | 是 |
+| 8 混淆 0.9 + FN 0.3 | 8 为 0.9，其余 0 | 0.3 | — | $q_8=0.9>q_3=0.7$，应转向 8（结论 7） | 否 |
+| 弱奖励模型 | 依图像而定 | 依图像而定 | — | 奖励攻击 | 否 |
+
+</div>
+
+KL 系数：Flow-GRPO 取 $\beta=0.04$，两种 NFT 取 $\beta=0.1$。“弱奖励模型”是只用 300 个标签训练的 MLP（测试准确率 82%），奖励为 $\mathbb 1[\text{MLP 判为 }3]$，此时 oracle 只用于评估。
+
+代码、日志和逐次运行的结果表见 [`experiments/reward_noise_mnist`](https://github.com/daiyixiang666/daiyixiang666.github.io/tree/main/experiments/reward_noise_mnist)。
+
+### 7.2 与图像无关的噪声
+
+<div class="setup">
+
+干净、仅 FP（0.3）、仅 FN（0.3）、FP = FN = 0.3；三种算法；无 KL。
+
+</div>
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-curves-mobile.svg" /><img src="/figures/rn-mnist-curves.svg" alt="Flow-GRPO、使用归一化奖励的 DiffusionNFT 和使用原始奖励的 DiffusionNFT 在 300 次 RL 迭代中 3 的占比，分别对应干净奖励、FP=0.3、FN=0.3 以及两者同时存在。大多数曲线升向 1，FP=FN=0.3 最慢。原始奖励的 DiffusionNFT 在 FN=0.3 下，曲线在 0.6 附近停滞，随后在第 240 次迭代之后崩塌到约 0.05。" width="1300" height="400" loading="lazy" /></picture>
+<figcaption>3 的占比。粗线为两个种子的平均，细线为单个种子。可与第 3 节的玩具模拟对比。</figcaption>
+</figure>
+
+Flow-GRPO 符合结论 2。仅 FP 和仅 FN 的 $\Delta$ 相同，代价也差不多：3 的占比平均分别在第 180 和第 190 次迭代达到 0.9，干净奖励是第 140 次，最终都在 0.96 以上。FP = FN = 0.3（$\Delta=0.4$）时，第 300 次迭代曲线仍在上升（两个种子为 0.71 和 0.83）。归一化 NFT 的表现相同，只是略慢。
+
+原始奖励 NFT 不同。仅 FP 时它只比干净奖励略慢（最终 0.97）。仅 FN 时它升到约 0.6，停留约 100 次迭代，然后两个种子都崩塌，第 300 次迭代降到 0.07 和 0.04。这与我实验前的预测（FP 更伤）方向相反，与第 5.4 节修正后的理论一致：停滞时 $p\approx0.6$，$\bar r\approx0.7\times0.6=0.42<\tfrac12$，模型在不稳定区间里停了很久。
+
+崩塌的去向可以从样本看出来：
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-grids-mobile.svg" /><img src="/figures/rn-mnist-grids.svg" alt="五个 8×8 的样本网格。干净奖励下的 Flow-GRPO 生成多样的 3。当 8 的奖励高于 3 时，Flow-GRPO 在一个种子中生成大多清晰的 8，在另一个种子中生成密集、潦草的形状。奖励翻转时的 Flow-GRPO 生成许多数字，但 3 很少。FN=0.3 下原始奖励的 DiffusionNFT 几乎全是空白的黑色方块，只有少数小的 3。" width="1600" height="400" loading="lazy" /></picture>
+<figcaption>最终样本。崩塌的运行生成空白画布，oracle 恰好把它们判为“1”。中间子图是 8 混淆实验的第二个种子：oracle 把其中 98% 判为“8”，但很多图像人眼认不出来（第 7.6 节）。</figcaption>
+</figure>
+
+模型没有漂到另一个数字，而是把输出擦掉了。在第 240 次迭代左右的平台期，约 40% 的样本已经是空白的，非 3 的概率质量就去了这里。加 KL 能减缓但不能阻止：有 KL 时终点为 0.49 和 0.67。
+
+### 7.3 速度，以及 Adam 的作用
+
+<div class="setup">
+
+与第 7.2 节相同的运行。速度定义为 $0.25<p<0.75$ 期间 $\operatorname{logit}p$ 对迭代次数的斜率，取两个种子的平均，再除以干净奖励的速度。
+
+</div>
 
 <div class="table-scroll" role="region" aria-label="速度" tabindex="0">
 
-| 相对干净奖励的 logit 速度比 | FP 0.3 | FN 0.3 | FP = FN = 0.3 |
+| 相对干净奖励的速度 | 仅 FP 0.3 | 仅 FN 0.3 | FP = FN = 0.3 |
 | :--- | ---: | ---: | ---: |
-| $\Delta$（普通策略梯度） | 0.70 | 0.70 | 0.40 |
+| $\Delta$（普通策略梯度，SGD） | 0.70 | 0.70 | 0.40 |
 | GRPO，$G=16$，期望动力学 | 0.71 | 0.71 | 0.38 |
 | Flow-GRPO，实测 | 0.91 | 0.90 | 0.46 |
 | 归一化 NFT，实测 | 0.78 | 0.79 | 0.41 |
@@ -359,45 +488,147 @@ FN 压低了 $\bar r$ 的上限，因此模型必须越过 $p=0.71$，训练才�
 
 </div>
 
-速度定义为 $0.25<p<0.75$ 期间 $\operatorname{logit}p$ 对迭代次数的斜率，取两个种子的平均。FP 与 FN 之间的对称性处处成立，唯一的例外是带 FN 的原始 NFT，也就是 7.2 节所述的不稳定性。数值大小则没那么吻合。Flow-GRPO 只损失了 10% 的速度，而理论预测为 29%。理论假设步长正比于期望梯度，而 Flow-GRPO 使用 Adam 和梯度裁剪训练，两者都会在很大程度上把梯度的尺度归一化掉，因此更小的 $\Delta$ 带来的代价比普通 SGD 下要小。这个解释尚未验证，用 SGD 重跑一遍即可检验。
+除了带 FN 的原始 NFT，FP/FN 对称处处成立。数值上，Flow-GRPO 只慢了 10%，理论预测是 29%。
 
-## 8. 检验修正后的理论
+原因在优化器。结论 2 说的“速度乘以 $\Delta$”假设每步的位移正比于期望梯度，这对 SGD 成立。实验用的是 AdamW 加梯度裁剪，两者都会把梯度的整体尺度除掉一部分。不加 KL 时，噪声对期望梯度的作用只是乘以 $\Delta$，终点不变；而 Adam 对梯度的整体缩放几乎不敏感，所以这部分减速被大幅抵消。剩下的减速来自噪声让梯度变得更嘈杂。
 
-修正后的理论给出了主实验没有检验过的预测。在运行一组包含 42 次运行的后续实验（无 KL 的 DiffusionNFT，450 次迭代，每种配置三个种子，使用相同的基础模型和 oracle）之前，我先把这些预测写了下来。后续实验还记录了空白样本的比例。
+<details class="derive"><summary>推导：Adam 下的减速</summary>
+
+把单步随机梯度写成 $g=\Delta\,\bar g+\xi$，其中 $\bar g$ 是干净奖励下的期望梯度，$\xi$ 是方差为 $\sigma^2$ 的零均值噪声。Adam 的一阶矩和二阶矩近似为 $m\approx\Delta\bar g$，$v\approx\Delta^2\bar g^2+\sigma^2$（逐坐标），步长为
+
+$$
+\frac{m}{\sqrt v}\approx\frac{\Delta\,\bar g}{\sqrt{\Delta^2\bar g^2+\sigma^2}}.
+$$
+
+* 噪声小（$\sigma\ll\Delta|\bar g|$）时，步长约为 $\operatorname{sign}(\bar g)$，与 $\Delta$ 无关：没有减速。
+* 噪声大（$\sigma\gg\Delta|\bar g|$）时，步长约为 $\Delta\bar g/\sigma$，减速与 SGD 一样正比于 $\Delta$。
+
+实际情况介于两者之间，所以减速比 $\Delta$ 小。梯度裁剪在梯度范数经常超过阈值时也有类似的归一化效果。
+
+终点不受影响：Adam 的平均动力学在期望梯度为零处停下，和 SGD 的不动点相同。所以无论有没有 KL，Adam 只改变到达终点的速度，不改变终点。
+
+</details>
+
+这个解释还没有验证，用 SGD 重跑一遍即可检验。
+
+### 7.4 终点移动的情形
+
+<div class="setup">
+
+FP = FN = 0.45、FP = FN = 0.6、8 混淆 0.7、8 混淆 0.9 + FN 0.3，以及干净对照；三种算法；无 KL。
+
+</div>
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-destination-mobile.svg" /><img src="/figures/rn-mnist-destination.svg" alt="五种奖励设置、三种算法下，最终 3 的占比（实心）和 8 的占比（斜线）。干净：几乎全是 3。FP=FN=0.45：3 的占比在 0.19 到 0.37 之间。FP=FN=0.6：3 降到 0.04 到 0.13，低于基础模型的 0.15。8 的奖励为 0.7：几乎全是 3。8 的奖励为 0.9 且 FN=0.3：83% 到 98% 是 8，3 很少。" width="1100" height="430" loading="lazy" /></picture>
+<figcaption>训练结束时的 3 的占比（实心）和 8 的占比（斜线），无 KL。虚线为基础模型中 3 的占比。</figcaption>
+</figure>
+
+关于符号和排序的预测在三种算法上都成立：
+
+* **FP = FN = 0.6**（$\Delta=-0.2$）：模型学会避开 3，占比从 0.15 降到 0.04–0.13。
+* **FP = FN = 0.45**（$\Delta=0.1$）：朝正确方向缓慢漂移，300 次迭代后为 0.19–0.37。
+* **8 混淆 0.7**：$q_8=0.7<q_3=1$，所有算法最终仍画 3（0.93–0.996）。
+* **8 混淆 0.9 + FN 0.3**：$q_8=0.9>q_3=0.7$，所有算法都转向 8（83–98%）。带噪奖励稳定在约 0.87，高于完美画 3 能得到的 0.7。
+
+### 7.5 加 KL 之后
+
+<div class="setup">
+
+干净、仅 FP（0.3）、仅 FN（0.3）、8 混淆 0.7；三种算法；有 KL（Flow-GRPO $\beta=0.04$，NFT $\beta=0.1$）与无 KL 对比。
+
+</div>
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-kl-mobile.svg" /><img src="/figures/rn-mnist-kl.svg" alt="各算法在四种奖励设置下，有无 KL 时最终 3 的占比。无 KL 时几乎每种设置都接近 1。有 KL 时，干净奖励最终约为 0.9 到 0.97，FP=0.3 和 FN=0.3 更低，8 混淆设置也更低。FN=0.3 下原始奖励的 DiffusionNFT 无 KL 时为 0.2，有 KL 时为 0.5 到 0.67。" width="1300" height="370" loading="lazy" /></picture>
+<figcaption>灰色：无 KL。紫色：有 KL。每种设置各两个种子。</figcaption>
+</figure>
+
+加 KL 后，噪声把每个终点都拉回向基础模型，符合结论 3。Flow-GRPO 的排序为干净 0.95 > 仅 FP 0.86 > 仅 FN 0.80，FN 离饱和最远，符合结论 4。按大组极限（第 4.2 节），干净奖励和仅 FP 应饱和到 100%，实验里没有出现；第 4.3 节的有限组修正给出的正是实验中的排序。bandit 的 $\beta$ 与 Flow-GRPO 的逐步高斯 KL 不在同一尺度，只能比较排序，不能比较数值。8 混淆 0.7 加 KL 后保留了 6–13% 的 8，干净奖励只有 1–2%，符合 $\pi_{\text{ref}}(c)e^{q_c/\beta}$。
+
+### 7.6 奖励攻击
+
+<div class="setup">
+
+弱奖励模型；三种算法；无 KL。另看 8 混淆 0.9 + FN 0.3 下的样本。
+
+</div>
+
+我原本预计弱 MLP 的奖励会被利用：它的奖励持续上升，oracle 的评估停滞。结果两者一起上升，所有算法在 oracle 上最终达到 0.95–0.997。
+
+原因是这个 MLP 恰好是个不错的 3 检测器：它把 78% 的真实 3 判为 3，对其他任何数字最多 9%。从一个只会画像样数字的模型出发，提高它的奖励最容易的方式就是画真正的 3。它确实存在的假阳性大多在数据流形之外，300 个小步走不到那里。要观察到攻击，要么奖励模型在流形上的图像上有很高的 FP（如 8 混淆实验），要么训练更长、更激进，直到离开流形。
+
+8 混淆实验里有一个反例，被攻击的是 oracle 而不是弱模型。Flow-GRPO 的一个种子最终画出密集、反复描画的形状，人很难认出来，但 oracle 把其中 98% 判为 8。奖励只看 oracle 的 top-1 标签，而浓重的墨迹加闭合的圈足以让 CNN 判为 8；从 3 到 8 的路径也会经过混合形态，把 3 的左侧封上就是 8。同一配置的另一个种子和两种 NFT 都画出了可辨认的 8，所以这不是系统性现象。它说明本文的“8 的占比”是 oracle 的判断，不是人的判断：评估指标和奖励用的是同一个分类器，对 oracle 的攻击只有看样本才能发现。
+
+### 7.7 记分卡
+
+“预测”一列是跑实验之前写下的。
+
+<div class="table-scroll" role="region" aria-label="记分卡" tabindex="0">
+
+| 预测 | 结果 |
+| :--- | :--- |
+| 策略梯度下，$\Delta$ 相同的 FP 和 FN 代价相同 | 成立（Flow-GRPO、归一化 NFT） |
+| FP 对原始 NFT 的伤害大于 FN | **不成立**：FN 让原始 NFT 崩成空白图像。修正后的理论见第 5.3–5.4 节 |
+| $\Delta<0$ 时学到错误答案 | 成立 |
+| 奖励高于目标的类别会占据主导 | 成立：转向 8 |
+| KL + 噪声使终点向参考策略移动 | 成立 |
+| GRPO + KL 下 FN 让策略离饱和最远，干净 / 仅 FP 饱和 | 排序成立；饱和没有出现，原因见第 4.3 节 |
+| Flow-GRPO 的减速约等于 $\Delta$ | 减速小于 $\Delta$，原因可能是 Adam（第 7.3 节） |
+| 弱的学习型奖励会被攻击 | 在这个奖励模型下没有发生（第 7.6 节） |
+
+</div>
+
+## 8. 后续实验：检验 NFT 的自洽项
+
+第 5.4 节的理论是看到主实验之后才推的，需要新的数据来检验。我先写下预测，再跑了 42 组后续实验。
+
+<div class="setup">
+
+DiffusionNFT，无 KL，450 次迭代，每种配置 3 个种子，基础模型和 oracle 与主实验相同。额外记录空白样本的比例。各组：**A** 原始奖励，FN ∈ {0.1, 0.2, 0.3, 0.45}，加干净和仅 FP 0.3 对照；**B** 原始奖励但去掉负分支，FN = 0.3；**C** 原始奖励在组内减均值再加 0.5（不除标准差），FN = 0.3；**D** 原始奖励，$\lambda$ = 0.3 和 0.1，FN = 0.3；**E** 归一化奖励跑满 450 次迭代。
+
+</div>
+
+### 8.1 一个放大指数
+
+为了把“在不稳定区间停留得够不够久”量化，对所有 $c<0$ 的迭代累加每次迭代的放大量 $\log|1-c|$。旧模型每次迭代只向训练模型移动 10%（EMA 0.9），所以每项乘以 0.1。$\bar r$ 用记录下来的平均奖励。
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-amp-mobile.svg" /><img src="/figures/rn-mnist-amp.svg" alt="累积误差放大指数与峰值后最大跌幅的散点图。所有从未变成空白的运行，指数都低于 5，比值接近 1。所有指数达到 10 及以上的运行都急剧下跌：主实验中指数约为 10 的 FN=0.3 运行跌到接近零，后续实验中指数为 20 到 24 的 FN=0.3 运行跌到零，指数为 21 到 24 的 FN=0.45 运行跌到约一半。" width="1000" height="560" loading="lazy" /></picture>
+<figcaption>累积放大指数 Σ<sub>c&lt;0</sub> 0.1·log|1−c| 与峰值后最深跌幅的关系，涵盖所有 λ = 1 且学到了一些 3 的原始奖励 NFT 运行。圆点：主实验，用于定义该指数。三角形：后续实验。</figcaption>
+</figure>
+
+主实验中，健康运行的指数至多 3.3，两个崩塌运行都在 10 左右。这个指数是看过这些运行之后才定义的，所以真正的检验在后续实验：干净、仅 FP 0.3、FN = 0.1、FN = 0.2 下的 12 个原始奖励运行，指数都低于 4.7，没有一个崩塌；FN = 0.3 或 0.45 下的 6 个运行，指数都在 20 以上，3 的占比都至少跌掉一半。
+
+这个指数只能说明不稳定区间是否持续得足够久，不能说明后果多严重，也不能解释为什么最终是空白画布：理论只说误差会增长，没说朝哪个方向。一个猜测是负样本（各种数字和 3）在“哪里没有墨迹”上一致，而正样本在“哪里有墨迹”上不一致。这一点还没验证。
+
+### 8.2 预测与结果
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-followup-mobile.svg" /><img src="/figures/rn-mnist-followup.svg" alt="450 次迭代上的三个子图。左：原始奖励 DiffusionNFT 在 FN 为 0.1、0.2、0.3 和 0.45 时 3 的占比。FN 0.1 和 0.2 升到约 1。FN 0.3 在 0.58 附近达到峰值后跌到 0。FN 0.45 在 0.46 附近达到峰值，跌到约 0.25，然后恢复到 0.4。中：在 FN=0.3 时，关闭负分支、中心化奖励或归一化奖励都能升到约 1。beta 为 0.3 和 0.1 的原始奖励下跌得更早。右：空白样本比例。原始奖励 beta 1 在第 250 次迭代后升到 1。beta 0.1 在第 120 次迭代左右升到 1，到第 220 次迭代回落。beta 0.3 的峰值约为 0.5。三种修正方法始终为 0。" width="1400" height="400" loading="lazy" /></picture>
-<figcaption>后续实验。粗线为三个种子的均值，细线为单个种子。</figcaption>
+<figcaption>后续实验。粗线为三个种子的均值，细线为单个种子。图中的 beta 即正文的 λ。</figcaption>
 </figure>
 
 <div class="table-scroll" role="region" aria-label="预测与结果" tabindex="0">
 
 | 组别 | 运行 | 预测（事先写下） | 结果 | |
 | :--- | :--- | :--- | :--- | :---: |
-| A | 原始，FN = 0.1、0.2 | 不崩塌 | 全部 6 次运行最终为 0.94–1.0 | ✓ |
-| A | 原始，FN = 0.3 | 崩塌 | 3/3 崩塌到 0.00–0.05，所有样本均为空白 | ✓ |
+| A | 原始，FN = 0.1、0.2 | 不崩塌 | 6 次运行最终为 0.94–1.0 | ✓ |
+| A | 原始，FN = 0.3 | 崩塌 | 3/3 崩塌到 0.00–0.05，样本全部空白 | ✓ |
 | A | 原始，FN = 0.45 | 崩塌，且早于 FN = 0.3 | 空白化开始的时间相同（第 150–170 次迭代），空白比例达到 68–94%，随后部分恢复到 0.34–0.51 | ✗ |
-| A | 所有原始运行 | 空白图像先于 3 的占比下降出现 | 空白 > 5% 出现在第 130–170 次迭代，下降出现在第 200–250 次迭代 | ✓ |
-| B | 关闭负分支，FN = 0.3 | 不崩塌 | 0.94–0.99，从未出现空白样本 | ✓ |
-| C | 组内中心化的原始 $r$，FN = 0.3 | 不崩塌 | 1.00，无空白样本 | ✓ |
-| D | 原始，$\beta$ = 0.3 和 0.1，FN = 0.3 | 更早崩塌 | $\beta$ = 0.1 时在第 60–80 次迭代空白化，而 $\beta$ = 1 时为第 130–170 次；$\beta$ = 0.3 时，三个种子中有两个的空白比例分别达到 47% 和 99% | ✓（起始时间） |
-| E | 归一化 $r$，450 次迭代 | 保持稳定 | 最终为 0.99，峰值后从未低于 0.98 | ✓ |
+| A | 所有原始运行 | 空白图像先于 3 的占比下降出现 | 空白 > 5% 出现在第 130–170 次迭代，下降出现在第 200–250 次 | ✓ |
+| B | 去掉负分支，FN = 0.3 | 不崩塌 | 0.94–0.99，从未出现空白 | ✓ |
+| C | 组内中心化的原始 $r$，FN = 0.3 | 不崩塌 | 1.00，无空白 | ✓ |
+| D | 原始，$\lambda$ = 0.3 和 0.1，FN = 0.3 | 更早崩塌 | $\lambda$ = 0.1 时第 60–80 次迭代空白化（$\lambda$ = 1 时为第 130–170 次）；$\lambda$ = 0.3 时三个种子中有两个的空白比例达到 47% 和 99% | ✓（起始时间） |
+| E | 归一化 $r$，450 次迭代 | 保持稳定 | 最终 0.99，峰值后从未低于 0.98 | ✓ |
 
 </div>
 
-起决定性作用的是 B 和 C 两个结果。去掉负分支就消除了崩塌，说明远离假阴性的那股推力是崩塌的*必要*条件。在每组内对原始奖励重新中心化（不做任何标准差缩放）同样消除了崩塌，说明触发因素是平均奖励低于二分之一，而不是奖励的尺度。两者结合，排除了一个显而易见的替代解释：原始奖励只是太大或者太嘈杂。D 则证实了那个反直觉的方向：更小的 $\beta$ 通常被理解为更温和的更新，却让空白化出现的时间提前到大约一半。
+起决定作用的是 B 和 C。去掉负分支就没有崩塌，说明推离假阴性样本的那股力是崩塌的必要条件。只在组内减均值（不除标准差）也没有崩塌，说明触发因素是平均奖励低于 ½，而不是奖励的尺度。两者合起来排除了“原始奖励只是太大或太嘈杂”这个解释。D 证实了一个反直觉的方向：更小的 $\lambda$ 通常被当作更温和的更新，却让空白化提前了大约一半。
 
-修正后的理论预测错误或没有覆盖的两个结果：
+## 9. 还没解决的问题
 
-* **空白并不总是永久的。** 在 FN = 0.45 时，以及 $\beta$ = 0.1 或 0.3 时，模型先空白化，然后部分恢复。而在 $\beta$ = 1 且 FN = 0.3 时，空白是吸收态。理论只说明了在 $\bar r<\tfrac12$ 时误差会增长。对于恢复现象，一个猜测是：一旦几乎每个样本都是空白且得到 $r=0$，负分支就会推离*空白*图像，从而把模型推回到数字上。这种逃逸能否成功，似乎取决于 $\beta$ 以及剩余的数字形状的概率质量有多少，而我对此还没有模型。
-* **FN = 0.45 的时间预测失败了。** 我曾预测它会更早崩塌，因为 $\bar r$ 在 ½ 以下停留得更久。但实际的起始时间与 FN = 0.3 相同。指数追踪的是放大区间持续了多久，而不是区间内误差增长得有多快，而这个增长速率显然不仅仅取决于 $\bar r$。
-
-第二个推广也只部分成立。当 $\beta\neq1$ 时，稳定条件为 $0<c<2$，所以累积指数应当同时计入 $c<0$ 和 $c>2$ 的情形。它能正确给出起始时间的先后（指数超过 5 的时刻：$\beta$ = 0.1 时为第 20 次迭代，$\beta$ = 0.3 时为第 40 次，$\beta$ = 1 时为第 100–110 次）。但它不能预测严重程度：一个 $\beta$ = 0.3 的种子指数达到 10，却依然健康。它是一个预警信号，而不是阈值。
-
-## 9. 总结
-
-* 与图像无关的噪声使奖励成为真实奖励的仿射函数，斜率为 $\Delta=1-\mathrm{FP}-\mathrm{FN}$。策略梯度方法会到达相同的答案；在 MNIST 上，Flow-GRPO 对 FP 和 FN 的反应几乎完全相同。
-* KL 正则化会把带噪运行拉回向参考策略。在有限组大小下，GRPO + KL 的终点按干净 > FP > FN 排序，并没有出现无限组分析所预测的失控。
-* 当奖励模型把某个错误类别排在正确类别之上时，所有算法都会跟着它走。
-* DiffusionNFT 的损失优化的是一个协方差，因此在总体层面上，它和策略梯度一样对 FP 和 FN 对称。我基于几率比的预测是一个推导错误。
-* NFT 更新中还包含一个自洽项 $(2\bar r-1)\varepsilon/\beta$。当原始奖励的均值低于二分之一时，它会放大模型自身的误差。假阴性会压低这个均值，这就是为什么让原始 NFT 崩塌的是假阴性而不是假阳性。组归一化奖励把均值保持在二分之一，这就是 DiffusionNFT 默认设置稳定的原因。后续实验检验了这一点：关闭负分支，或者仅仅对奖励做中心化，都能消除崩塌；而更小的 β 会让崩塌来得更早，全部与预测一致。理论尚未解释的是：空白状态何时是永久的，以及崩塌发展得有多快。
+* **空白不总是永久的。** FN = 0.45、或 $\lambda$ = 0.1、0.3 时，模型先空白化，然后部分恢复；$\lambda$ = 1、FN = 0.3 时空白是吸收态。理论只说明 $\bar r<\tfrac12$ 时误差会增长。一个猜测是：几乎所有样本都空白且 $r=0$ 时，负分支开始推离空白图像，把模型推回数字。逃逸能否成功似乎取决于 $\lambda$ 和剩下的数字形状有多少概率质量，我还没有模型。
+* **崩塌的速度。** 我预测 FN = 0.45 会更早崩塌，因为 $\bar r$ 在 ½ 以下停得更久，但起始时间与 FN = 0.3 相同。放大指数衡量的是不稳定区间持续多久，不是区间内误差增长多快，而后者显然不只取决于 $\bar r$。
+* **$\lambda\neq1$ 时的指数。** 此时稳定条件是 $0<c<2$，指数应同时计入 $c<0$ 和 $c>2$。这样算能给出正确的起始先后（指数超过 5 的时刻：$\lambda$ = 0.1 时第 20 次迭代，0.3 时第 40 次，1 时第 100–110 次），但不能预测严重程度：一个 $\lambda$ = 0.3 的种子指数达到 10，仍然健康。它是预警信号，不是阈值。
+* **Adam 的作用**（第 7.3 节）和**归一化奖励在稀疏正样本下的轻微放大**（第 5.5 节）都还没有实验验证。

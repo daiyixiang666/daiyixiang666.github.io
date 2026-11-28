@@ -3,8 +3,8 @@ import '../styles/article.css';
 import 'katex/dist/katex.min.css';
 import LangSwitch from '../components/LangSwitch.astro';
 import { ui, langs, homeHref, type Lang } from '../i18n';
-interface Props { lang: Lang; hrefs: Partial<Record<Lang, string>>; title: string; description: string; tocDepth?: number; headings: {depth: number; slug: string; text: string}[]; }
-const { lang, hrefs, title, description, headings, tocDepth = 2 } = Astro.props;
+interface Props { lang: Lang; hrefs: Partial<Record<Lang, string>>; title: string; description: string; tocDepth?: number; headings: {depth: number; slug: string; text: string}[]; widgets?: string; }
+const { lang, hrefs, title, description, headings, tocDepth = 2, widgets } = Astro.props;
 const t = ui[lang];
 const sections = headings.filter(h => h.depth >= 2 && h.depth <= tocDepth);
 ---
@@ -17,6 +17,8 @@ const sections = headings.filter(h => h.depth >= 2 && h.depth <= tocDepth);
     <meta name="description" content={description} />
     <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
     {langs.filter((l) => hrefs[l]).map((l) => <link rel="alternate" hreflang={ui[l].htmlLang} href={new URL(hrefs[l]!, Astro.site)} />)}
+    {widgets && <link rel="stylesheet" href={`/widgets/${widgets}.css`} />}
+    {widgets && <script is:inline type="module" src={`/widgets/${widgets}.js`}></script>}
   </head>
   <body>
     <a class="skip" href="#article">{t.skip}</a>
@@ -33,6 +35,8 @@ const sections = headings.filter(h => h.depth >= 2 && h.depth <= tocDepth);
       <footer class="article-footer"><a href={homeHref}>← {t.site}</a></footer>
     </main>
     <script>
+      import { mountWidgets } from '../scripts/widgets';
+      mountWidgets();
       const article = document.querySelector('#article');
       const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('.toc nav a'));
       const headings = links

@@ -8,4 +8,4 @@ const { Content, frontmatter } = mod;
 // Language versions of this article that exist; the switch shows only when there is more than one.
 const hrefs = Object.fromEntries(langs.filter((l) => postModule(l, file)).map((l) => [l, postHref(l, slug)])) as Partial<Record<Lang, string>>;
 ---
-<Article lang={lang} hrefs={hrefs} title={frontmatter.title} description={frontmatter.description} headings={mod.getHeadings()} tocDepth={frontmatter.tocDepth ?? 2}><Content /></Article>
+<Article lang={lang} hrefs={hrefs} title={frontmatter.title} description={frontmatter.description} headings={mod.getHeadings()} tocDepth={frontmatter.tocDepth ?? 2} widgets={frontmatter.widgets}><Content /></Article>

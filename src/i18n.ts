@@ -25,6 +25,7 @@ export const langLabel: Record<Lang, string> = { en: 'EN', zh: '中文' };
 export const posts = [
   { slug: 'when-the-reward-model-lies', file: 'reward-noise' },
   { slug: 'understanding-optimizers-through-norms', file: 'norms' },
+  { slug: 'what-cfg-amplifies', file: 'cfg' },
 ];
 
 export const homeHref = '/';
@@ -32,7 +33,7 @@ export const postHref = (lang: Lang, slug: string) => `${lang === 'zh' ? '/zh' :
 
 type MdModule = {
   Content: any;
-  frontmatter: { title: string; description: string; tocDepth?: number };
+  frontmatter: { title: string; description: string; tocDepth?: number; widgets?: string };
   getHeadings: () => { depth: number; slug: string; text: string }[];
 };
 

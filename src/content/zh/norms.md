@@ -199,344 +199,315 @@ np.linalg.norm(A.ravel(), 2)   # 3.0: vectorized L2
 
 ## 用范数选择更新
 
-### 5. 向量情形：不同范数下的最优步
+### 5. 为什么需要移动预算
 
-设 $w\in\mathbb R^d$ 为当前参数，$\Delta$ 为候选增量，$g=\nabla\mathcal L(w)$ 为可微损失的梯度（gradient）。当增量较小时，
-
-$$
-\mathcal L(w+\Delta)-\mathcal L(w)
-\approx g^\top\Delta.
-$$
-
-梯度预测的是一步更新的一阶效应，但它本身并不规定移动预算。如果不加任何限制地最小化这个线性表达式，那么当 $g\ne0$ 时，取 $\Delta=-t g$ 并让 $t$ 增大，它就会趋于 $-\infty$。但这并不意味着真实的损失会一直下降。
-
-引入移动预算后，这个局部优化问题才是良定义的。施加预算的一种方式是选定一个范数和半径 $r>0$：
+设 $w$ 为当前参数，$\Delta$ 为一步更新，$g=\nabla\mathcal L(w)$ 为梯度。对矩阵参数，$\langle g,\Delta\rangle$ 指 Frobenius 内积 $\operatorname{tr}(g^\top\Delta)$。一阶泰勒展开给出
 
 $$
-\Delta^\star\in\underset{\|\Delta\|_p\leq r}{\operatorname{argmin}}\;g^\top\Delta.
+\mathcal L(w+\Delta)\approx\mathcal L(w)+\langle g,\Delta\rangle.
 $$
 
-固定 $g$，只改变范数，最优步就会随之改变：
+如果直接最小化右边，答案是沿 $-g$ 走到无穷远：线性函数没有下界。问题不在数学，而在于这个近似只在 $w$ 附近可信。所以任何更新规则都必须回答一个问题：**我们在多大范围内相信这个线性模型？**
 
-<div class="table-scroll" role="region" aria-label="最优向量增量" tabindex="0">
+#### 惩罚项替代的是被忽略的曲率
 
-| 步长约束 | 一个最优增量（$g\ne0$ 时） | 最优一阶变化 |
+假设梯度在某个范数 $\|\cdot\|$ 下是 $L$-Lipschitz 的（精确定义见下方证明）。那么对任意 $\Delta$，
+
+$$
+\mathcal L(w+\Delta)\leq\mathcal L(w)+\langle g,\Delta\rangle+\frac{L}{2}\|\Delta\|^2.
+$$
+
+右边是真实损失的一个**上界**：线性项负责下降，二次项估计线性近似最多会错多少。最小化这个上界，就能保证真实损失下降。$L$ 越大，损失越弯曲，步子就该越保守。
+
+<details class="proof">
+<summary>定义与证明</summary>
+
+**对偶范数**定义为
+
+$$
+\|g\|_*:=\max_{\|d\|\leq1}\langle g,d\rangle,
+$$
+
+由定义直接得到 $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$。梯度 $L$-Lipschitz 指 $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$。于是
+
+$$
+\begin{aligned}
+\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle
+&=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau\\
+&\leq\int_0^1 L\tau\|\Delta\|^2\,d\tau=\frac{L}{2}\|\Delta\|^2.
+\end{aligned}
+$$
+
+</details>
+
+这给了范数一个具体的含义：**范数是衡量"走了多远"的尺子，好的尺子是让损失显得光滑的那一把**。同一个损失，在一把尺子下可能很弯曲，在另一把尺子下却相对平坦。
+
+#### 学习率就是预算的大小
+
+给定一把尺子 $\|\cdot\|$，有两种常见的方式限制步长。一种是**硬预算**，规定步长不超过半径 $r$：
+
+$$
+\min_{\|\Delta\|\leq r}\;\langle g,\Delta\rangle.
+$$
+
+另一种是**惩罚**，也就是上面的上界，把 $L$ 换成一个可调的 $1/\eta$：
+
+$$
+\min_{\Delta}\;\Bigl\{\langle g,\Delta\rangle+\frac{1}{2\eta}\|\Delta\|^2\Bigr\}.
+$$
+
+这里的 $r$ 和 $\eta$ 就是**学习率**，只是两种写法。它们回答"走多远"，范数回答"往哪走"。这两件事可以完全分开，因为**最优方向与学习率无关**。定义单位预算下的最优方向
+
+$$
+d^\star\in\underset{\|d\|\leq1}{\operatorname{argmin}}\;\langle g,d\rangle,
+\qquad\langle g,d^\star\rangle=-\|g\|_*,
+$$
+
+两种写法的解都沿着 $d^\star$：
+
+$$
+\boxed{\Delta^\star_r=r\,d^\star,\qquad\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star.}
+$$
+
+硬预算的步长永远是 $r$；惩罚的步长是 $\eta\|g\|_*$，梯度越大，步子越大。
+
+<details class="proof">
+<summary>证明</summary>
+
+设 $g\neq0$。此时 $\|d^\star\|=1$，否则把 $d^\star$ 放大还能让 $\langle g,d^\star\rangle=-\|g\|_*<0$ 更小。任取 $\Delta$，记 $t=\|\Delta\|$。由对偶范数的定义，$\langle g,\Delta\rangle\geq-t\|g\|_*$，且 $\Delta=t\,d^\star$ 时取等号。
+
+- 硬预算：$t\leq r$，所以目标值 $\geq-r\|g\|_*$，由 $r\,d^\star$ 取到。
+- 惩罚：目标值 $\geq-t\|g\|_*+t^2/(2\eta)$。这是 $t$ 的二次函数，在 $t=\eta\|g\|_*$ 处取最小值 $-\tfrac{\eta}{2}\|g\|_*^2$，由 $\eta\|g\|_*\,d^\star$ 取到。
+
+若 $\eta\leq1/L$，代回上界可知每步损失至少下降 $\tfrac{\eta}{2}\|g\|_*^2$。
+
+</details>
+
+所以整个框架只有三个旋钮：
+
+1. **范数**决定方向 $d^\star$，也就是预算如何在各个坐标或各个奇异方向之间分配；
+2. **学习率**（$r$ 或 $\eta$）决定长度；
+3. **硬预算还是惩罚**决定长度是否随梯度大小变化。硬预算的步长不会随梯度变小而自动变小，接近最优点时只能靠学习率衰减。
+
+这套论证不负责选择学习率，学习率仍然是超参数。它回答的是：给定学习率，一步更新**应该长什么样**。下一节固定 $g$，只换尺子，算出各自的 $d^\star$；其中图 4 是一个交互图，可以亲手转动这三个旋钮。
+
+### 6. 换一把尺子，换一个方向
+
+#### 向量的 $L_1$、$L_2$、$L_\infty$
+
+对第一部分的三种向量范数，最优方向可以直接写出：
+
+<div class="table-scroll" role="region" aria-label="三种向量范数下的最优方向" tabindex="0">
+
+| 尺子 | 最优方向 $d^\star$（$g\neq0$） | 对偶范数 $\lVert g\rVert_*$ |
 | :--- | :--- | :--- |
-| $\|\Delta\|_1\leq r$ | $-r\,\operatorname{sign}(g_k)e_k$, $k\in\arg\max_i\lvert g_i\rvert$ | $-r\|g\|_\infty$ |
-| $\|\Delta\|_2\leq r$ | $-r\,g/\|g\|_2$ | $-r\|g\|_2$ |
-| $\|\Delta\|_\infty\leq r$ | $-r\,\operatorname{sign}(g)$ | $-r\|g\|_1$ |
+| $L_2$ | $-g/\lVert g\rVert_2$ | $\lVert g\rVert_2$ |
+| $L_\infty$ | $-\operatorname{sign}(g)$ | $\lVert g\rVert_1$ |
+| $L_1$ | $-\operatorname{sign}(g_k)\,e_k$，$k\in\arg\max_i\lvert g_i\rvert$ | $\lVert g\rVert_\infty$ |
 
 </div>
 
-这里 $e_k$ 是第 $k$ 个坐标为一、其余坐标为零的向量。符号函数逐坐标作用，并约定 $\operatorname{sign}(0)=0$。若 $g=0$，所有可行步的一阶变化都是零，直接取零步即可。
+这里 $e_k$ 是第 $k$ 个坐标为一、其余为零的向量，$\operatorname{sign}$ 逐坐标作用。直观上：
 
-#### L1：把预算全部花在绝对值最大的坐标上
+- $L_2$ 的单位球是圆，最优方向就是负梯度本身；
+- $L_\infty$ 允许每个坐标各自走满，于是每个坐标都朝下降方向走满，只留下梯度的符号；
+- $L_1$ 让所有坐标共享一份预算，最划算的做法是全部花在梯度绝对值最大的那个坐标上。
 
-对任意可行步，
+<details class="proof">
+<summary>证明</summary>
 
-$$
-g^\top\Delta\geq-\sum_i\lvert g_i\rvert|\Delta_i|
-\geq-\|g\|_\infty\sum_i|\Delta_i|
-\geq-r\|g\|_\infty.
-$$
+- $L_2$：由 Cauchy–Schwarz，$\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$，$d=-g/\|g\|_2$ 时取等。
+- $L_\infty$：每个 $\lvert d_i\rvert\leq1$，所以 $\langle g,d\rangle=\sum_ig_id_i\geq-\sum_i\lvert g_i\rvert$，$d_i=-\operatorname{sign}(g_i)$ 时取等。
+- $L_1$：$\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty$，把预算全部放在最大坐标上时取等。若有多个坐标并列最大，最优解不唯一。
 
-把全部预算花在 $\lvert g_i\rvert$ 最大的某个坐标上，并沿其符号的反方向移动，就能取到这个下界。如果有多个坐标并列最大，最优解不一定唯一：预算可以按相应的符号分配到这些坐标上。这个约束允许稀疏的最优步，但并不在所有情况下都强制得到唯一的稀疏解。
+</details>
 
-#### L2：与负梯度方向对齐
-
-由 Cauchy–Schwarz 不等式，
-
-$$
-g^\top\Delta\geq-\|g\|_2\|\Delta\|_2\geq-r\|g\|_2.
-$$
-
-步 $\Delta=-rg/\|g\|_2$ 恰好取到这个下界。这就是归一化的负梯度步：方向由 $g$ 决定，长度由 $r$ 决定。
-
-#### L-infinity：让每个坐标都顶到上界
-
-约束 $|\Delta_i|\leq r$ 彼此独立。若 $g_i>0$，取 $\Delta_i=-r$；若 $g_i<0$，取 $\Delta_i=r$。因此，一个最优解是 $-r\operatorname{sign}(g)$，对应的目标值为 $-r\sum_i\lvert g_i\rvert$。
-
+<div class="widget" data-widget="steepest">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/steepest-steps-mobile.svg" /><img src="/figures/steepest-steps.svg" alt="对于梯度 (3,4) 和半径一，L1 下的最优步为 (0,-1)，L2 下为 (-0.6,-0.8)，L-infinity 下为 (-1,-1)。一组平行的等值线分别在这些点处与三个单位球相切。" width="1200" height="460" loading="lazy" /></picture>
-<figcaption>图 4. 同一个梯度，不同的允许步。灰线是 3Δ₁ + 4Δ₂ 的等值线；每条彩色虚线经过对应约束下的最优点。</figcaption>
+<figcaption>图 4. 同一个梯度，三把尺子。灰线是 3Δ₁ + 4Δ₂ 的等值线；每条彩色虚线经过对应单位球上的最优点。</figcaption>
 </figure>
+</div>
 
-对于 $g=(3,4)^\top$ 和 $r=1$，最优线性变化分别是 $-4$、$-5$ 和 $-7$。这些数字并不是在相同移动预算下对三种方法的排名：三个单位球所包含的步本来就不一样。
+对 $g=(3,4)^\top$，三个最优方向分别是 $(-0.6,-0.8)$、$(-1,-1)$ 和 $(0,-1)$，一阶下降量分别为 $5$、$7$、$4$，正好是三个对偶范数。这不是在给三把尺子排名：三个单位球大小不同，"半径为一"在三把尺子下并不是同一份预算。
 
-最后一列中的范数称为**对偶范数**（dual norms）。它们衡量的是梯度的线性效应在单位球上最大能有多大。这正是 $L_1$ 与 $L_\infty$ 互为对偶、而 $L_2$ 与自身对偶的原因。这些都是局部线性问题，与 [Boyd and Vandenberghe, §9.4](https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf) 中对最速下降（steepest descent）的处理一致。
+#### 坐标加权的 $L_2$
 
-### 6. 先把下降问题定义清楚
-
-训练的目标是在参数 $\Theta$ 上最小化损失 $\mathcal L(\Theta)$。在当前参数 $\Theta_{t-1}$ 处，我们选择一个增量 $\Delta$，并令 $\Theta_t=\Theta_{t-1}+\Delta$。
-
-对于可微损失，当前梯度 $G_t=\nabla\mathcal L(\Theta_{t-1})$ 给出局部模型
+给每个坐标一个正的移动代价：设 $D$ 为正对角矩阵，定义 $\|\Delta\|_D:=\sqrt{\Delta^\top D\Delta}$。圆变成了椭圆，$D_{ii}$ 越大，沿第 $i$ 个坐标走就越贵。此时
 
 $$
-\mathcal L(\Theta_{t-1}+\Delta)
-\approx\mathcal L(\Theta_{t-1})+\langle G_t,\Delta\rangle.
+d^\star=-\frac{D^{-1}g}{\|g\|_{D^{-1}}},\qquad
+\|g\|_*=\|g\|_{D^{-1}}=\sqrt{g^\top D^{-1}g}.
 $$
 
-这里的配对对向量而言是点积，对矩阵而言是 Frobenius 内积。由于第一项与 $\Delta$ 无关，局部下降问题就是：在控制移动大小的同时，让 $\langle G_t,\Delta\rangle$ 尽可能小。
-
-#### 用移动规则把问题补完整
-
-设 $\rho_t(\Delta)$ 是我们为增量选定的范数。补全这个局部问题有两种方式：
+代入惩罚式的解，长度因子正好抵消：
 
 $$
-\boxed{\min_{\rho_t(\Delta)\leq r_t}\langle G_t,\Delta\rangle}
+\boxed{\Delta^\star_\eta=-\eta\,D^{-1}g.}
 $$
 
-以及
+每个坐标的梯度被各自的代价除一下：贵的坐标少走，便宜的坐标多走。
+
+<details class="proof">
+<summary>证明</summary>
+
+令 $u=D^{1/2}\Delta$，则 $\|\Delta\|_D=\|u\|_2$，且 $\langle g,\Delta\rangle=\langle D^{-1/2}g,\,u\rangle$。问题化为普通 $L_2$ 情形：最优 $u$ 沿 $-D^{-1/2}g$，对偶范数为 $\|D^{-1/2}g\|_2=\|g\|_{D^{-1}}$。换回 $\Delta=D^{-1/2}u$ 即得上式。
+
+</details>
+
+取 $g=(3,4)^\top$、$D=\operatorname{diag}(9,4)$、$\eta=0.1$：
 
 $$
-\boxed{\min_\Delta\left\{\langle G_t,\Delta\rangle
-+\frac{1}{2\eta_t}\rho_t(\Delta)^2\right\}},
-\qquad \eta_t>0.
+\Delta^\star_\eta=-0.1\begin{pmatrix}3/9\\4/4\end{pmatrix}
+=\begin{pmatrix}-1/30\\-0.1\end{pmatrix},
 $$
 
-第一种施加硬半径 $r_t$；第二种则让大幅移动的代价越来越高。两者给出的步长不一定相同。范数的选择决定了几何结构，而半径或惩罚系数决定了如何在这一几何下确定步长。
-
-我们也可以用历史梯度估计来代替当前梯度。把选定的线性信号记作 $S_t$，就得到一个通用模板：
-
-$$
-\min_\Delta\bigl\{\langle S_t,\Delta\rangle
-+\text{movement cost or constraint}\bigr\}.
-$$
-
-为了比较不同的几何，我们先**固定 $S_t$，只改变范数**。解出这些局部问题之后，再去规定优化器如何构造 $S_t$ 以及它的移动规则。单凭一个范数并不能确定一个完整的优化器。
-
-### 7. 改变范数，比较得到的步
-
-下面三种选择回答的是同一个问题：给定一个线性信号，在允许的移动范围内，哪个增量能带来最大的预测改进？
-
-#### 选择 1：欧氏或 Frobenius 移动
-
-对于向量信号 $s$，取 $\rho(\Delta)=\|\Delta\|_2$。在硬半径约束下，第 5 节已经给出 $s\ne0$ 时的归一化步 $-rs/\|s\|_2$。若改用平方移动代价，则需要求解
-
-$$
-\Delta^\star
-=\underset{\Delta}{\operatorname{argmin}}\left\{
- s^\top\Delta+\frac{1}{2\eta}\|\Delta\|_2^2
-\right\}.
-$$
-
-求导得 $s+\Delta/\eta=0$，因此
-
-$$
-\boxed{\Delta^\star=-\eta s.}
-$$
-
-每个坐标都付出相同的平方移动代价。对于矩阵信号 $S$，对应的范数是 Frobenius 范数：
-
-$$
-\underset{\Delta}{\operatorname{argmin}}\left\{
-\langle S,\Delta\rangle_F+\frac{1}{2\eta}\|\Delta\|_F^2\right\}
-=-\eta S.
-$$
-
-这正是把所有参数元素视为一个欧氏向量时得到的几何。硬半径版本的步长范数固定为 $r$；惩罚版本的步长范数为 $\eta\|s\|_2$，矩阵情形下为 $\eta\|S\|_F$。两者方向一致，但长度遵循不同的规则。
-
-#### 选择 2：坐标加权的 L2 范数
-
-现在改变移动范数。设 $D_t$ 是一个正对角矩阵，在局部最小化过程中保持不变，定义
-
-$$
-\rho_t(\Delta)=\|\Delta\|_{D_t}
-:=\sqrt{\Delta^\top D_t\Delta}.
-$$
-
-欧氏球于是变成了椭球。$D_t$ 的某个对角元越大，在对应坐标上移动的代价就越高。保持同样形式的线性目标和二次惩罚：
-
-$$
-\Delta_t
-=\underset{\Delta}{\operatorname{argmin}}\left\{
- s_t^\top\Delta+\frac{1}{2\eta_t}\Delta^\top D_t\Delta\right\}.
-$$
-
-其导数为 $s_t+D_t\Delta/\eta_t$，因此
-
-$$
-\boxed{\Delta_t=-\eta_tD_t^{-1}s_t.}
-$$
-
-我们还没有说 $D_t$ 或 $s_t$ 应该如何选取。这个结果只说明：给定一个正对角的移动代价和一个线性信号，会得到怎样的更新。
-
-取 $s_t=(3,4)^\top$、$D_t=\operatorname{diag}(9,4)$、$\eta_t=0.1$，
-
-$$
-\Delta_t=-0.1\begin{pmatrix}3/9\\4/4\end{pmatrix}
-=\begin{pmatrix}-1/30\\-0.1\end{pmatrix}.
-$$
-
-在相同的信号和惩罚系数下，欧氏选择会给出 $(-0.3,-0.4)^\top$。改变范数，既改变了方向，也改变了分配到每个坐标上的量。
+而普通 $L_2$ 给出 $(-0.3,-0.4)^\top$。换尺子同时改变了方向和每个坐标分到的量。
 
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/adam-geometry-mobile.svg" /><img src="/figures/adam-geometry.svg" alt="对于固定的线性信号 (3,4)，欧氏单位球是圆，D 取 diag(9,4) 时的加权单位球是椭圆。两者的最优箭头指向不同方向。" width="1080" height="480" loading="lazy" /></picture>
-<figcaption>图 5. 同一个线性信号，不同的移动范数。箭头是线性目标在各自单位球上的最小化点。这些球用于展示代价的等值线；上文的惩罚式更新并不施加固定的单位半径。</figcaption>
+<picture><source media="(max-width: 560px)" srcset="/figures/adam-geometry-mobile.svg" /><img src="/figures/adam-geometry.svg" alt="对于固定的梯度 (3,4)，欧氏单位球是圆，D 取 diag(9,4) 时的加权单位球是椭圆。两者的最优箭头指向不同方向。" width="1080" height="480" loading="lazy" /></picture>
+<figcaption>图 5. 同一个梯度，两把尺子。圆是欧氏单位球，椭圆是 D = diag(9,4) 下的单位球，箭头是各自的最优方向 d*。惩罚式更新沿同一方向，只是长度不同。</figcaption>
 </figure>
 
-#### 选择 3：矩阵谱范数
+#### 矩阵的谱范数
 
-矩阵也可以通过它对输入的作用来衡量。对于线性层 $y=Wx$，固定 $x$ 可得
-
-$$
-\Delta y=(\Delta W)x,\qquad
-\|\Delta y\|_2\leq\|\Delta W\|_2\|x\|_2.
-$$
-
-这提示了另一种移动规则：用 $\rho(\Delta W)=\|\Delta W\|_2$ 限制单位输入下的最大输出变化。为了单独考察它的效果，固定矩阵信号 $G$，比较两个硬半径问题：
+对矩阵参数，比如线性层 $y=Wx$，还可以按矩阵对输入的作用来衡量更新：
 
 $$
-\begin{array}{ll}
-\displaystyle\min_{\|\Delta W\|_F\leq r}\langle G,\Delta W\rangle_F
-&\displaystyle\Longrightarrow\quad\Delta W^\star=-r\frac{G}{\|G\|_F},\\[1em]
-\displaystyle\min_{\|\Delta W\|_2\leq r}\langle G,\Delta W\rangle_F
-&\displaystyle\Longrightarrow\quad\Delta W^\star=-rUV^\top.
-\end{array}
+\|(\Delta W)x\|_2\leq\|\Delta W\|_2\,\|x\|_2.
 $$
 
-这里 $G\ne0$，$G=U\Sigma V^\top$ 是只保留非零奇异值的紧凑 SVD。第一个结果就是把向量 $L_2$ 的论证应用到所有元素上。对于第二个结果，写出 $G=\sum_{i=1}^{q}\sigma_i u_iv_i^\top$，其中 $q=\operatorname{rank}(G)$。
+谱范数 $\|\Delta W\|_2$ 限制的是：对任意单位输入，这一层的输出最多改变多少。这比数元素大小更接近一层网络真正关心的东西。
 
-在谱范数约束下，每个 $v_i$ 和 $u_i$ 都是欧氏单位长度，因此 $u_i^\top\Delta Wv_i\geq-r$。于是
+设 $G\neq0$，其紧凑 SVD 为 $G=U\Sigma V^\top=\sum_i\sigma_iu_iv_i^\top$（只保留非零奇异值）。两把矩阵尺子给出：
+
+<div class="table-scroll" role="region" aria-label="两种矩阵范数下的最优方向" tabindex="0">
+
+| 尺子 | 最优方向 $d^\star$ | 对偶范数 $\lVert G\rVert_*$ |
+| :--- | :--- | :--- |
+| Frobenius | $-G/\lVert G\rVert_F$ | $\lVert G\rVert_F=\sqrt{\sum_i\sigma_i^2}$ |
+| 谱范数 | $-UV^\top$ | 核范数 $\sum_i\sigma_i$ |
+
+</div>
+
+Frobenius 把所有奇异值按同一比例缩小，保留它们的相对大小；谱范数则把所有非零奇异值**一律换成 1**，只保留奇异方向。
+
+这其实就是向量情形在奇异值上的翻版：Frobenius 范数是奇异值的 $L_2$，谱范数是奇异值的 $L_\infty$，核范数是奇异值的 $L_1$。$L_\infty$ 把每个坐标取符号，谱范数就把每个奇异值"取符号"。
+
+<details class="proof">
+<summary>证明</summary>
+
+Frobenius 情形就是把矩阵所有元素看成一个向量，套用 $L_2$ 的结论。谱范数情形：若 $\|\Delta W\|_2\leq1$，则对单位向量 $u_i,v_i$ 有 $u_i^\top\Delta W v_i\geq-1$，所以
 
 $$
-\langle G,\Delta W\rangle_F
-=\sum_i\sigma_i u_i^\top\Delta Wv_i
-\geq-r\sum_i\sigma_i.
+\langle G,\Delta W\rangle=\sum_i\sigma_i\,u_i^\top\Delta Wv_i\geq-\sum_i\sigma_i.
 $$
 
-取 $\Delta W=-rUV^\top$，它的谱范数为 $r$，并把每个 $v_i$ 映射到 $-ru_i$。它取到了这个下界，从而证明了上面的最优解。最优线性值为 $-r\|G\|_*$，其中 $\|G\|_*:=\sum_i\sigma_i$ 是核范数（nuclear norm），在 Frobenius 配对下与谱范数互为对偶。若 $G=0$，取零即可；对于秩亏的 $G$，最优解不一定唯一。
+$\Delta W=-UV^\top$ 的谱范数为一，并把每个 $v_i$ 映到 $-u_i$，于是取到下界。$G$ 秩亏时最优解不唯一。
 
-这个更新保留了奇异方向，但把每个非零奇异值都替换成相同的大小 $r$。相比之下，Frobenius 解把所有原始奇异值按同一个因子缩放，保留了它们之间的相对大小。
+</details>
 
-取 $G=\operatorname{diag}(3,1)$，半径为一，
-
-$$
-\Delta W_F=-\frac{\operatorname{diag}(3,1)}{\sqrt{10}},
-\qquad
-\Delta W_2=-I_2.
-$$
+取 $G=\operatorname{diag}(3,1)$：Frobenius 给出 $-\operatorname{diag}(3,1)/\sqrt{10}$，谱范数给出 $-I_2$。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/matrix-steps-mobile.svg" /><img src="/figures/matrix-steps.svg" alt="在对角更新切片 diag(a,b) 上，梯度 diag(3,1) 给出的 Frobenius 最优解是 (-3,-1) 除以根号十，谱范数最优解是 (-1,-1)。" width="1080" height="480" loading="lazy" /></picture>
-<figcaption>图 6. 同一个矩阵信号和半径，不同的范数。在对角切片 ΔW = diag(a,b) 上，Frobenius 预算让各元素共享同一个平方和预算，而谱范数预算允许每个奇异方向各自变化一个单位。两者的欧氏移动预算并不相同。</figcaption>
+<figcaption>图 6. 同一个矩阵梯度，两把尺子。在对角切片 ΔW = diag(a,b) 上，Frobenius 预算让各元素共享同一个平方和预算，谱范数预算允许每个奇异方向各自走满一个单位。</figcaption>
 </figure>
 
-两个问题中的内积始终没有变：
+<div class="widget" data-widget="singular"></div>
 
-$$
-\langle G,\Delta W\rangle_F
-=\sum_{i,j}G_{ij}(\Delta W)_{ij}
-=\operatorname{tr}(G^\top\Delta W).
-$$
+注意，两把尺子下的内积 $\langle G,\Delta W\rangle=\operatorname{tr}(G^\top\Delta W)$ 始终相同：它衡量对损失的一阶影响，尺子只决定我们在哪些步之间做比较。用 Frobenius 内积，不等于必须用 Frobenius 预算。
 
-它描述的是对损失的一阶影响；范数则规定了我们在哪些移动之间做比较。使用 Frobenius 内积，并不意味着必须使用 Frobenius 移动预算。
+### 7. 对应到 SGD、Adam 和 Muon
 
-### 8. 从这些范数选择到 SGD、Adam 和 Muon
+一个优化器可以拆成四个选择：**线性信号** $s_t$（当前梯度，或它的历史平均）、**尺子**、**步长规则**（硬预算或惩罚），以及**学习率**。把第 5 节里的 $g$ 换成 $s_t$，SGD、Adam 和 Muon 就是三组不同的选择。
 
-现在我们已经从三种移动几何推导出了三条更新规则。要对应到真实的优化器，还需要指定它们的线性信号、范数或状态如何选取，以及步长如何确定。
-
-#### 欧氏代价 + 随机梯度：SGD
+#### SGD：$L_2$ 尺子 + 惩罚
 
 <div class="section-alias" id="6-sgd-a-squared-euclidean-movement-cost"></div>
 
-在第 $t$ 步，取 $s_t=g_t=\nabla\mathcal L_t(w_{t-1})$，即当前小批量（minibatch）损失的梯度。使用选择 1 中的平方欧氏移动代价：
+取当前小批量梯度 $s_t=g_t$、$L_2$ 尺子（矩阵参数用 Frobenius）和惩罚式规则：
 
 $$
-\Delta_t=-\eta_tg_t,\qquad
-w_t=w_{t-1}+\Delta_t.
+\boxed{\Delta_t=-\eta_t\,g_t.}
 $$
 
-这就是**不带动量和权重衰减的 SGD**。对于矩阵参数，使用 Frobenius 范数，得到 $\Delta W_t=-\eta_tG_t$。“随机”说的是梯度如何估计；欧氏或 Frobenius 代价解释的则是这个估计如何变成一个增量。
+这就是**不带动量和权重衰减的 SGD**。"随机"说的是梯度如何估计，$L_2$ 尺子说的是这个估计如何变成一步更新。
 
-#### 加权 L2 代价 + 历史统计量：Adam
+#### Adam：加权 $L_2$ 尺子 + 惩罚
 
 <div class="section-alias" id="7-adam-a-changing-coordinate-weighted-l2-geometry"></div>
 
-选择 2 对任意固定的正对角矩阵 $D_t$ 给出了 $\Delta_t=-\eta_tD_t^{-1}s_t$。Adam 则根据梯度历史，对 $s_t$ 和 $D_t$ 都做了特定的选择。
-
-从 $m_0=v_0=0$ 开始，定义
+Adam 用梯度历史同时构造信号和尺子。从 $m_0=v_0=0$ 开始：
 
 $$
 \begin{aligned}
 m_t&=\beta_1m_{t-1}+(1-\beta_1)g_t,\\
 v_t&=\beta_2v_{t-1}+(1-\beta_2)g_t^{\odot2},
 \end{aligned}
-\qquad 0\leq\beta_1,\beta_2<1.
-$$
-
-第一个平均是带符号的；第二个使用逐元素平方，记录的是二阶原点矩，而不是方差。再对零初始化导致的权重之和不足进行校正：
-
-$$
-\widehat m_t=\frac{m_t}{1-\beta_1^t},\qquad
+\qquad
+\widehat m_t=\frac{m_t}{1-\beta_1^t},\quad
 \widehat v_t=\frac{v_t}{1-\beta_2^t}.
 $$
 
-接下来选择线性信号和移动度量：
+$m_t$ 是梯度的带符号平均，$v_t$ 是逐元素平方的平均（二阶原点矩，不是方差），分母用来校正零初始化带来的偏差。然后取
 
 $$
-\begin{aligned}
-s_t&=\widehat m_t,\\
-D_t&=\operatorname{diag}\left(\sqrt{\widehat v_{t,1}}+\varepsilon,\ldots,
-\sqrt{\widehat v_{t,d}}+\varepsilon\right),\qquad\varepsilon>0.
-\end{aligned}
+s_t=\widehat m_t,\qquad
+D_t=\operatorname{diag}\bigl(\sqrt{\widehat v_t}+\varepsilon\bigr),\quad\varepsilon>0,
 $$
 
-把它们代入选择 2 中的加权范数解，逐坐标写出来就是
+代入加权 $L_2$ 的结果 $-\eta_tD_t^{-1}s_t$，逐坐标写出来就是
 
 $$
-\boxed{\Delta_{t,i}=-\eta_t
+\boxed{\Delta_{t,i}=-\eta_t\,
 \frac{\widehat m_{t,i}}{\sqrt{\widehat v_{t,i}}+\varepsilon}.}
 $$
 
-这就还原出了不带权重衰减的 Adam；其中的历史统计量正是 [Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980) 中的标准选择。只要在局部最小化过程中固定这些统计量，这个范数解释就是精确的。但这并不意味着 $D_t$ 是损失的 Hessian，也不意味着 Adam 在整个训练过程中使用一个固定的范数。
+这就是不带权重衰减的 Adam（[Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980)）。这个解释在"一步之内把 $D_t$ 看作固定"时是精确的；但它不意味着 $D_t$ 是 Hessian，尺子本身也随训练不断变化。
 
-Adam 也不只是第 5 节中的 $L_\infty$ 符号规则。当每个非零梯度相对于 $\varepsilon$ 都足够大时，它的第一次更新近似呈符号形状；但此后，它的分子和分母汇总的都是历史信息。带符号的平均甚至可能指向与当前梯度相反的方向。
+它和 $L_\infty$ 也有联系。第一步有 $\widehat m_1=g_1$、$\widehat v_1=g_1^{\odot2}$，所以 $\Delta_{1,i}=-\eta_1g_{1,i}/(\lvert g_{1,i}\rvert+\varepsilon)\approx-\eta_1\operatorname{sign}(g_{1,i})$，近似 $L_\infty$ 的最优方向。之后分子和分母都汇总历史信息，就不再是简单的取符号了。
 
-#### 谱范数预算 + 矩阵动量：Muon 的核心
+#### Muon：谱范数尺子 + 硬预算
 
 <div class="section-alias" id="8-muon-from-a-spectral-budget-to-a-matrix-update"></div>
 
-对于紧凑 SVD 为 $U\Sigma V^\top$ 的固定矩阵信号，选择 3 给出了 $-rUV^\top$。把这一操作应用到矩阵动量信号上：
+Muon 作用于矩阵参数，信号是矩阵动量
 
 $$
-B_t=\mu B_{t-1}+(1-\mu)G_t,\qquad
-B_0=0,\quad0\leq\mu<1.
+B_t=\mu B_{t-1}+(1-\mu)G_t,\qquad B_0=0,\quad0\leq\mu<1.
 $$
 
-若 $B_t=U_t\Sigma_tV_t^\top$，理想的谱范数预算解为
+若 $B_t=U_t\Sigma_tV_t^\top$，谱范数尺子加硬预算给出
 
 $$
-\boxed{\Delta W_t=-r_tU_tV_t^\top.}
+\boxed{\Delta W_t=-r_t\,U_tV_t^\top.}
 $$
 
-这就是它与 Muon 之间的几何联系：保留动量矩阵的奇异方向，同时在施加步长缩放之前，把它的非零奇异值全部替换为一。这是一个矩阵运算，而不是逐元素取符号。
+也就是保留动量矩阵的奇异方向，把它的非零奇异值全部换成同一个大小 $r_t$。因为是硬预算，每一步的谱范数都固定为 $r_t$，不随梯度大小变化。
 
-实际的 Muon 用几步 Newton–Schulz 迭代，在基于动量的更新上近似这一操作；参见 [Keller Jordan 的原始介绍](https://kellerjordan.github.io/posts/muon/)。一个示意性的动量版本是
+实际的 Muon 用几步 Newton–Schulz 迭代来近似 $U_tV_t^\top$，避免显式做 SVD；参见 [Keller Jordan 的原始介绍](https://kellerjordan.github.io/posts/muon/)。一个示意性的完整更新是
 
 $$
-W_t=(1-\eta_t\lambda)W_{t-1}
--\eta_t s_{m,n}\operatorname{Ortho}(B_t).
+W_t=(1-\eta_t\lambda)W_{t-1}-\eta_t\,s_{m,n}\operatorname{Ortho}(B_t),
 $$
 
-这里 $\lambda\geq0$ 是解耦权重衰减（decoupled weight decay），$s_{m,n}$ 是依赖于具体实现的形状缩放因子，理想情况下 $\operatorname{Ortho}(B_t)=U_tV_t^\top$。在这一理想化设定下，对于正的形状缩放因子，移动半径为 $r_t=\eta_t s_{m,n}$。有限步的数值迭代不一定能精确得到 SVD 的这个乘积。
+其中 $\lambda\geq0$ 是解耦权重衰减，$s_{m,n}$ 是依赖实现的形状缩放因子，理想情况下 $\operatorname{Ortho}(B_t)=U_tV_t^\top$，对应 $r_t=\eta_ts_{m,n}$。Nesterov 式动量、形状缩放、权重衰减和数值近似，都是范数论证之外的额外选择。另外，正交化的是更新，权重矩阵本身并不会因此变成正交矩阵。
 
-有些实现会用 Nesterov 式的组合来代替 $B_t$。动量、形状缩放、权重衰减和数值近似，都是范数论证之外的额外选择。谱范数问题解释的是核心方向，并不能唯一确定每一种 Muon 实现。另外，对更新做正交化，并不会让更新后的权重矩阵本身变成正交矩阵。
-
-#### 同一个下降模板，不同的选择
+#### 放在一张表里
 
 <div class="section-alias" id="9-put-sgd-adam-and-muon-in-the-same-picture"></div>
 
-<div class="table-scroll" role="region" aria-label="优化器几何对比" tabindex="0">
+<div class="table-scroll" role="region" aria-label="优化器对比" tabindex="0">
 
-| 范数与移动规则 | 线性信号 | 推导出的增量 | 对应的优化器 |
-| :--- | :--- | :--- | :--- |
-| 欧氏或 Frobenius，平方代价 | 当前随机梯度 $g_t$ | $-\eta_tg_t$ | 朴素 SGD |
-| 坐标加权 $L_2$，平方代价 | 历史平均 $\widehat m_t$，配合 Adam 的 $D_t$ | $-\eta_tD_t^{-1}\widehat m_t$ | Adam（状态固定时） |
-| 矩阵谱范数，硬预算 | 矩阵动量 $B_t=U_t\Sigma_tV_t^\top$ | $-r_tU_tV_t^\top$ | 理想化的 Muon 核心 |
+| 优化器 | 线性信号 | 尺子 | 步长规则 | 更新 |
+| :--- | :--- | :--- | :--- | :--- |
+| SGD | 当前梯度 $g_t$ | $L_2$ / Frobenius | 惩罚：长度随梯度变化 | $-\eta_tg_t$ |
+| Adam | 历史平均 $\widehat m_t$ | 加权 $L_2$，$D_t$ 来自 $\widehat v_t$ | 惩罚：长度随梯度变化 | $-\eta_tD_t^{-1}\widehat m_t$ |
+| Muon（理想化） | 矩阵动量 $B_t$ | 谱范数 | 硬预算：长度固定 | $-r_tU_tV_t^\top$ |
 
 </div>
 
-整条逻辑链是：**从局部下降问题出发，选择移动范数，得到相应的增量，再由优化器决定信号和步长**。三种方法的区别不仅在于几何结构，也在于它们如何构造这一几何所作用的信息。上表比较的是这些选择本身；它既不对训练效果做排名，也不意味着不同范数下的步长可以直接等同。
+整条逻辑链是：**线性模型只在局部可信 → 用一把尺子限制步长 → 尺子决定方向，学习率决定长度 → 优化器再决定这把尺子作用在什么信号上**。这张表比较的是选择本身，不是训练效果的排名。
 
-最后要强调，这只是一个局部计算。满足 $g^\top d<0$ 的方向 $d$，在正步长足够小时确实会降低同一个可微损失，但大步长仍可能让损失上升。小批量梯度不一定降低全数据上的损失，历史动量也不一定降低当前批次的损失。范数论证解释的是候选更新从何而来，而它在有限步长下的实际表现仍需另行检验。
+最后，这仍然是局部计算。上界保证只在梯度确实 $L$-光滑、且 $\eta\leq1/L$ 时成立；小批量梯度不一定降低全数据上的损失，历史动量也不一定降低当前批次的损失。范数论证解释的是一步更新从何而来，它在有限步长下的实际表现仍需实验检验。
