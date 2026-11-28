@@ -1,0 +1,8 @@
+---
+import Post from '../../components/Post.astro';
+import { postsIn } from '../../i18n';
+export function getStaticPaths() {
+  return postsIn('en').map((p) => ({ params: { slug: p.slug }, props: { file: p.file } }));
+}
+---
+<Post lang="en" slug={Astro.params.slug} file={Astro.props.file} />

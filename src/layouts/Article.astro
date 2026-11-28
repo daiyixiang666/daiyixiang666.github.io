@@ -1,32 +1,36 @@
 ---
 import '../styles/article.css';
 import 'katex/dist/katex.min.css';
-interface Props { title: string; description: string; headings: {depth: number; slug: string; text: string}[]; }
-const { title, description, headings } = Astro.props;
+import LangSwitch from '../components/LangSwitch.astro';
+import { ui, langs, homeHref, type Lang } from '../i18n';
+interface Props { lang: Lang; hrefs: Record<Lang, string>; title: string; description: string; headings: {depth: number; slug: string; text: string}[]; }
+const { lang, hrefs, title, description, headings } = Astro.props;
+const t = ui[lang];
 const sections = headings.filter(h => h.depth === 2);
 ---
 <!doctype html>
-<html lang="en">
+<html lang={t.htmlLang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title} · learning</title>
+    <title>{title} · {t.site}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    {langs.map((l) => <link rel="alternate" hreflang={ui[l].htmlLang} href={new URL(hrefs[l], Astro.site)} />)}
   </head>
   <body>
-    <a class="skip" href="#article">Skip to article</a>
-    <header class="site-top"><a class="brand" href="/">learning</a></header>
+    <a class="skip" href="#article">{t.skip}</a>
+    <header class="site-top"><a class="brand" href={homeHref(lang)}>{t.site}</a><LangSwitch lang={lang} hrefs={hrefs} /></header>
     <main class="article-wrap">
       <header class="article-header"><h1>{title}</h1><p class="subtitle">{description}</p></header>
       <div class="article-grid">
         <article class="prose" id="article"><slot /></article>
         <details class="toc" open>
-          <summary>ON THIS PAGE</summary>
+          <summary>{t.toc}</summary>
           <nav aria-label="Table of contents">{sections.map(h => <a href={`#${h.slug}`}>{h.text}</a>)}</nav>
         </details>
       </div>
-      <footer class="article-footer"><a href="/">← learning</a></footer>
+      <footer class="article-footer"><a href={homeHref(lang)}>← {t.site}</a></footer>
     </main>
     <script>
       const article = document.querySelector('#article');

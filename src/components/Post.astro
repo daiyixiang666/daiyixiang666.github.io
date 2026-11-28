@@ -1,0 +1,11 @@
+---
+import Article from '../layouts/Article.astro';
+import { postModule, postHref, homeHref, langs, type Lang } from '../i18n';
+interface Props { lang: Lang; slug: string; file: string; }
+const { lang, slug, file } = Astro.props;
+const mod = postModule(lang, file)!;
+const { Content, frontmatter } = mod;
+// Link to the other language's version, or its homepage if that version is missing.
+const hrefs = Object.fromEntries(langs.map((l) => [l, postModule(l, file) ? postHref(l, slug) : homeHref(l)])) as Record<Lang, string>;
+---
+<Article lang={lang} hrefs={hrefs} title={frontmatter.title} description={frontmatter.description} headings={mod.getHeadings()}><Content /></Article>
