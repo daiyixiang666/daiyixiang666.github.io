@@ -58,11 +58,11 @@ The objective depends only on the product $p\cdot w$. "Sample from $p$ and multi
 
 </div>
 
-$Z$ acts as a global learning rate, and under Adam even that scaling nearly cancels.
+$Z$ is just the average weight, and it only affects the overall size of the gradient. If the weights average 2, the weighted form's gradient is twice the other form's, which is the same as doubling the learning rate. Under SGD, dividing the learning rate by $Z$ undoes it. Under Adam you don't even need that: Adam divides the gradient by its own running size, so if the gradient doubles, the numerator and denominator both double and the update stays the same (Section 5.3 goes into this).
 
-This equivalence is old news. VDM (Kingma et al., 2021) showed that the continuous-time variational bound depends only on the two endpoints of the SNR, not on the noise schedule in between; the schedule only affects the variance of the Monte Carlo estimate. Kingma & Gao (2023) wrote the common diffusion objectives as weighted integrals over log-SNR and pointed out that the noise schedule plays the role of an importance-sampling distribution. Equation (18) of the SD3 paper says it plainly: sampling from $\pi(t)$ is the same as sampling uniformly and multiplying by a weight determined by $\pi$.
+None of this is new. Equation (18) of the SD3 paper says it directly: drawing timesteps from some distribution is the same as drawing them uniformly and multiplying by a weight. VDM (Kingma et al., 2021) and Kingma & Gao (2023) reach the same conclusion from the variational bound: the noise schedule does not change the objective, only how noisy the gradient is during training.
 
-So the question is not "which objective to optimize" but "**which estimator to use for the same gradient**". Estimators with the same expectation can differ only in variance, that is, in the second moment of the gradient. Section 5 is about that. Before getting there, it helps to translate the "weights" in code, because many of them are not what they look like.
+So if the objective is the same, where do the two forms differ? In how much the gradient computed at each step jitters. Averaged over many steps, the two gradients are identical, but the random fluctuation in a single step has a different size; mathematically, the second moment of the gradient differs. Section 5 computes this. Before that, it helps to look closely at the "weights" in code, because many of them are not what they look like.
 
 ## 2. Weights hidden in the parameterization
 
