@@ -105,15 +105,49 @@ $$
 
 <details class="proof"><summary>推导：为什么诱导 L1 是最大列和，诱导 L∞ 是最大行和</summary>
 
-**诱导 $L_1$。** 把 $Ax$ 写成各列的组合 $Ax=\sum_jx_ja_{:,j}$，其中 $a_{:,j}$ 是第 $j$ 列。由三角不等式，
+**诱导 $L_1$。** 记 $a_{:,j}$ 为第 $j$ 列，$c_j=\|a_{:,j}\|_1=\sum_i\lvert a_{ij}\rvert$ 为它的绝对值和，$c_{\max}=\max_jc_j$。
+
+第一步，把 $Ax$ 写成各列的线性组合：
 
 $$
-\|Ax\|_1\leq\sum_j\lvert x_j\rvert\,\|a_{:,j}\|_1\leq\Big(\max_j\|a_{:,j}\|_1\Big)\|x\|_1 .
+Ax=\sum_{j=1}^n x_j\,a_{:,j}.
 $$
 
-取 $x=e_{j^\star}$（$j^\star$ 是绝对值和最大的那一列）时等号成立，所以 $\|A\|_1=\max_j\sum_i\lvert a_{ij}\rvert$。
+第二步，对向量 $L_1$ 范数用三角不等式，再用齐次性 $\|x_ja_{:,j}\|_1=\lvert x_j\rvert\,\|a_{:,j}\|_1$：
 
-**诱导 $L_\infty$。** 第 $i$ 个输出 $(Ax)_i=\sum_ja_{ij}x_j$。当 $\|x\|_\infty\leq1$ 时，$\lvert(Ax)_i\rvert\leq\sum_j\lvert a_{ij}\rvert$。取 $x_j=\operatorname{sign}(a_{i^\star j})$（$i^\star$ 是绝对值和最大的那一行），第 $i^\star$ 个输出恰好等于该行的绝对值和，所以 $\|A\|_\infty=\max_i\sum_j\lvert a_{ij}\rvert$。
+$$
+\|Ax\|_1\leq\sum_j\|x_j\,a_{:,j}\|_1=\sum_j\lvert x_j\rvert\,c_j .
+$$
+
+第三步，每个 $c_j\leq c_{\max}$，所以
+
+$$
+\sum_j\lvert x_j\rvert\,c_j\leq c_{\max}\sum_j\lvert x_j\rvert=c_{\max}\|x\|_1 .
+$$
+
+于是对任意 $\|x\|_1\leq1$ 都有 $\|Ax\|_1\leq c_{\max}$，即 $\|A\|_1\leq c_{\max}$。
+
+第四步，这个上界取得到。设第 $j^\star$ 列的绝对值和最大，取 $x=e_{j^\star}$（第 $j^\star$ 个分量为 1，其余为 0）。这时 $\|x\|_1=1$，$Ax=a_{:,j^\star}$，$\|Ax\|_1=c_{\max}$。所以 $\|A\|_1=c_{\max}=\max_j\sum_i\lvert a_{ij}\rvert$。
+
+**诱导 $L_\infty$。** 记 $\rho_i=\sum_j\lvert a_{ij}\rvert$ 为第 $i$ 行的绝对值和，$\rho_{\max}=\max_i\rho_i$。
+
+第一步，任取 $\|x\|_\infty\leq1$，即每个 $\lvert x_j\rvert\leq1$。第 $i$ 个输出满足
+
+$$
+\lvert(Ax)_i\rvert=\Big\lvert\sum_ja_{ij}x_j\Big\rvert\leq\sum_j\lvert a_{ij}\rvert\,\lvert x_j\rvert\leq\sum_j\lvert a_{ij}\rvert=\rho_i ,
+$$
+
+第一个不等号是标量的三角不等式，第二个用了 $\lvert x_j\rvert\leq1$。
+
+第二步，对 $i$ 取最大：$\|Ax\|_\infty=\max_i\lvert(Ax)_i\rvert\leq\rho_{\max}$，所以 $\|A\|_\infty\leq\rho_{\max}$。
+
+第三步，设第 $i^\star$ 行的绝对值和最大，取 $x_j=\operatorname{sign}(a_{i^\star j})$（$a_{i^\star j}=0$ 时取 $x_j=1$）。这时 $\|x\|_\infty\leq1$，并且
+
+$$
+(Ax)_{i^\star}=\sum_ja_{i^\star j}\operatorname{sign}(a_{i^\star j})=\sum_j\lvert a_{i^\star j}\rvert=\rho_{\max},
+$$
+
+所以 $\|Ax\|_\infty\geq\rho_{\max}$。上下界相等，$\|A\|_\infty=\max_i\sum_j\lvert a_{ij}\rvert$。
 
 诱导 $L_2$ 等于最大奇异值，见第 3 节。
 
@@ -153,15 +187,47 @@ $$
 
 <details class="proof"><summary>推导</summary>
 
-**谱范数。** 正交矩阵不改变欧氏长度，所以 $\|Ax\|_2=\|U\Sigma V^\top x\|_2=\|\Sigma y\|_2$，其中 $y=V^\top x$ 满足 $\|y\|_2=\|x\|_2$。于是
+先说明要用到的事实。奇异值分解 $A=U\Sigma V^\top$ 中，$U\in\mathbb R^{m\times m}$ 和 $V\in\mathbb R^{n\times n}$ 是正交矩阵（$U^\top U=I$，$V^\top V=VV^\top=I$），$\Sigma$ 是 $m\times n$ 的矩形对角矩阵，对角元为 $\sigma_1\geq\sigma_2\geq\cdots\geq0$。正交矩阵保持欧氏长度：$\|Uz\|_2^2=z^\top U^\top Uz=z^\top z=\|z\|_2^2$。
+
+**谱范数。**
+
+第一步，令 $y=V^\top x$。$V^\top$ 也是正交矩阵，所以 $\|y\|_2=\|x\|_2$；又因为 $V$ 可逆，$x$ 取遍所有单位向量时，$y$ 也取遍所有单位向量。
+
+第二步，$Ax=U\Sigma V^\top x=U(\Sigma y)$。$U$ 不改变长度，所以 $\|Ax\|_2=\|\Sigma y\|_2$。
+
+第三步，$\Sigma y$ 的第 $k$ 个分量是 $\sigma_ky_k$（超出对角线的部分为零），所以
 
 $$
-\|\Sigma y\|_2^2=\sum_k\sigma_k^2y_k^2\leq\sigma_1^2\sum_ky_k^2=\sigma_1^2\|x\|_2^2,
+\|\Sigma y\|_2^2=\sum_k\sigma_k^2y_k^2\leq\sigma_1^2\sum_ky_k^2=\sigma_1^2\|y\|_2^2=\sigma_1^2\|x\|_2^2 ,
 $$
 
-取 $y=e_1$（即 $x=v_1$，第一个右奇异向量）时等号成立。
+不等号用了每个 $\sigma_k^2\leq\sigma_1^2$。于是 $\|Ax\|_2\leq\sigma_1\|x\|_2$，即 $\|A\|_2\leq\sigma_1$。
 
-**Frobenius 范数。** $(A^\top A)_{jj}=\sum_ia_{ij}^2$ 是第 $j$ 列长度的平方，所以 $\operatorname{tr}(A^\top A)$ 是所有元素的平方和。另一方面 $A^\top A=V\Sigma^2V^\top$，迹在相似变换下不变，所以 $\operatorname{tr}(A^\top A)=\operatorname{tr}(\Sigma^2)=\sum_k\sigma_k^2$。
+第四步，取 $y=e_1$，也就是 $x=Ve_1=v_1$（$V$ 的第一列，第一个右奇异向量），得 $\|\Sigma y\|_2=\sigma_1$。上界取得到，所以 $\|A\|_2=\sigma_1$。
+
+**Frobenius 范数。**
+
+第一步，$A^\top A$ 的第 $(j,j)$ 个元素是 $(A^\top A)_{jj}=\sum_ia_{ij}a_{ij}=\sum_ia_{ij}^2$，即第 $j$ 列长度的平方。对 $j$ 求和，
+
+$$
+\operatorname{tr}(A^\top A)=\sum_j\sum_ia_{ij}^2=\|A\|_F^2 .
+$$
+
+第二步，代入奇异值分解：$A^\top A=V\Sigma^\top U^\top U\Sigma V^\top=V(\Sigma^\top\Sigma)V^\top$。其中 $\Sigma^\top\Sigma$ 是 $n\times n$ 的对角矩阵，对角元为 $\sigma_k^2$。
+
+第三步，用迹的循环性质 $\operatorname{tr}(XY)=\operatorname{tr}(YX)$：
+
+$$
+\operatorname{tr}(A^\top A)=\operatorname{tr}\big(V(\Sigma^\top\Sigma)V^\top\big)=\operatorname{tr}\big((\Sigma^\top\Sigma)V^\top V\big)=\operatorname{tr}(\Sigma^\top\Sigma)=\sum_k\sigma_k^2 .
+$$
+
+**为什么单位圆的像是以奇异值为半轴的椭圆。** 以 $2\times2$、$\sigma_2>0$ 为例。把单位输入写成 $x=Vy$，$\|y\|_2=1$，则输出 $Ax=U\Sigma y$。以 $U$ 的两列 $u_1,u_2$ 为坐标轴，输出的坐标是 $z=U^\top Ax=\Sigma y=(\sigma_1y_1,\ \sigma_2y_2)$。由 $y_1^2+y_2^2=1$ 得
+
+$$
+\frac{z_1^2}{\sigma_1^2}+\frac{z_2^2}{\sigma_2^2}=1 ,
+$$
+
+这是沿 $u_1$ 半轴长 $\sigma_1$、沿 $u_2$ 半轴长 $\sigma_2$ 的椭圆。最长的半轴对应 $y=e_1$，和谱范数取到最大值的输入是同一个。
 
 </details>
 
@@ -177,6 +243,18 @@ $$
 
 </div>
 
+<details class="proof"><summary>推导：两个范数之间的不等式</summary>
+
+设 $A\neq0$，秩为 $r$，非零奇异值为 $\sigma_1\geq\cdots\geq\sigma_r>0$，其余奇异值为零，所以 $\|A\|_F^2=\sum_{k=1}^r\sigma_k^2$。
+
+左边：$\sum_{k=1}^r\sigma_k^2\geq\sigma_1^2$，因为右边只是左边的第一项，其余各项非负。两边开根号，$\|A\|_F\geq\sigma_1=\|A\|_2$。
+
+右边：每一项 $\sigma_k^2\leq\sigma_1^2$，共 $r$ 项，所以 $\sum_{k=1}^r\sigma_k^2\leq r\sigma_1^2$。开根号，$\|A\|_F\leq\sqrt r\,\|A\|_2$。
+
+左边取等号当且仅当 $r=1$，右边取等号当且仅当所有非零奇异值相等。例如 $I_n$ 的 $n$ 个奇异值都是 1，$\|I_n\|_F=\sqrt n=\sqrt n\,\|I_n\|_2$。
+
+</details>
+
 #### 在矩阵切片上比较二者的单位球
 
 一个 $2\times2$ 矩阵位于由其元素构成的四维空间中。把它限制为 $A=\operatorname{diag}(a,b)$，就能画出一个二维切片：
@@ -185,6 +263,20 @@ $$
 \|A\|_2=\max(|a|,|b|),\qquad
 \|A\|_F=\sqrt{a^2+b^2}.
 $$
+
+<details class="proof"><summary>推导：对角矩阵的两个范数</summary>
+
+Frobenius 范数直接按定义：非零元素只有 $a$ 和 $b$，所以 $\|A\|_F=\sqrt{a^2+b^2}$。
+
+谱范数：对任意 $x=(x_1,x_2)^\top$，$Ax=(ax_1,\ bx_2)^\top$，所以
+
+$$
+\|Ax\|_2^2=a^2x_1^2+b^2x_2^2\leq\max(a^2,b^2)\,(x_1^2+x_2^2)=\max(a^2,b^2)\,\|x\|_2^2 .
+$$
+
+若 $\lvert a\rvert\geq\lvert b\rvert$，取 $x=e_1$ 得 $\|Ax\|_2=\lvert a\rvert$；否则取 $x=e_2$ 得 $\lvert b\rvert$。所以 $\|A\|_2=\max(\lvert a\rvert,\lvert b\rvert)$。换一种说法，$\operatorname{diag}(a,b)$ 的奇异值就是 $\lvert a\rvert$ 和 $\lvert b\rvert$。
+
+</details>
 
 <div class="widget" data-widget="matrixslice">
 <figure>
@@ -218,6 +310,30 @@ $A^\top A$ 的特征多项式是 $\lambda^2-9\lambda+4$（迹为 9，行列式�
 | 逐元素 $L_1$ | $1+2+0+2=5$ |
 
 </div>
+
+<details class="proof"><summary>推导：表中各数逐项计算</summary>
+
+**列和与行和。** 第 1 列 $(1,0)^\top$ 的绝对值和为 $1$，第 2 列 $(2,2)^\top$ 为 $4$，最大列和 $4$ 就是诱导 $L_1$。第 1 行 $(1,2)$ 的绝对值和为 $3$，第 2 行 $(0,2)$ 为 $2$，最大行和 $3$ 就是诱导 $L_\infty$。
+
+**$A^\top A$。**
+
+$$
+A^\top A=\begin{pmatrix}1&0\\2&2\end{pmatrix}\begin{pmatrix}1&2\\0&2\end{pmatrix}
+=\begin{pmatrix}1\cdot1+0\cdot0&1\cdot2+0\cdot2\\2\cdot1+2\cdot0&2\cdot2+2\cdot2\end{pmatrix}
+=\begin{pmatrix}1&2\\2&8\end{pmatrix}.
+$$
+
+**特征值。** $2\times2$ 矩阵 $M$ 的特征多项式是 $\det(\lambda I-M)=\lambda^2-\operatorname{tr}(M)\,\lambda+\det M$。这里 $\operatorname{tr}=1+8=9$，$\det=1\cdot8-2\cdot2=4$，所以要解 $\lambda^2-9\lambda+4=0$。由求根公式，
+
+$$
+\lambda=\frac{9\pm\sqrt{81-16}}{2}=\frac{9\pm\sqrt{65}}{2},\qquad\lambda_1\approx8.531,\quad\lambda_2\approx0.469 .
+$$
+
+**奇异值。** 第 3 节的推导给出 $A^\top A=V(\Sigma^\top\Sigma)V^\top$，所以 $A^\top A$ 的特征值就是 $\sigma_k^2$。于是 $\sigma_1=\sqrt{\lambda_1}\approx2.921$，$\sigma_2=\sqrt{\lambda_2}\approx0.685$。
+
+**两个检验。** $\sigma_1^2+\sigma_2^2=\lambda_1+\lambda_2=9$，与 $\|A\|_F^2=1+4+0+4=9$ 一致；$\sigma_1\sigma_2=\sqrt{\lambda_1\lambda_2}=\sqrt4=2$，与 $\lvert\det A\rvert=\lvert1\cdot2-2\cdot0\rvert=2$ 一致。
+
+</details>
 
 在这个例子里，Frobenius 范数与诱导 $L_\infty$ 范数相等纯属巧合，二者的定义并不相同。
 
@@ -264,6 +380,24 @@ $$
 
 即在单位步长内，$g$ 与步的内积最大能有多大。由定义直接得到 $\langle g,\Delta\rangle\geq-\|g\|_*\|\Delta\|$：在这把尺子下走 $\|\Delta\|$ 远，一阶下降量最多是 $\|g\|_*\|\Delta\|$。
 
+<details class="proof"><summary>推导：对偶范数的三条性质</summary>
+
+下文反复用到三条性质，都直接来自定义 $\|g\|_*=\max_{\|d\|\leq1}\langle g,d\rangle$。（最大值存在：单位球是有界闭集，$\langle g,d\rangle$ 关于 $d$ 连续。）
+
+**(1) $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$。** $\Delta=0$ 时两边都是 0。$\Delta\neq0$ 时，$d=\Delta/\|\Delta\|$ 满足 $\|d\|=1$，所以 $\langle g,d\rangle\leq\|g\|_*$。两边乘以 $\|\Delta\|>0$，由内积的线性得 $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$。
+
+**(2) $\langle g,\Delta\rangle\geq-\|g\|_*\|\Delta\|$。** 把 (1) 用在 $-\Delta$ 上。范数满足 $\|-\Delta\|=\|\Delta\|$，所以 $\langle g,-\Delta\rangle\leq\|g\|_*\|\Delta\|$，即 $-\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$。这就是正文里的不等式。
+
+**(3) $\min_{\|d\|\leq1}\langle g,d\rangle=-\|g\|_*$。** 单位球关于原点对称（$\|d\|\leq1$ 当且仅当 $\|-d\|\leq1$），把变量 $d$ 换成 $-d$ 不改变可行集，所以
+
+$$
+\min_{\|d\|\leq1}\langle g,d\rangle=\min_{\|d\|\leq1}\langle g,-d\rangle=-\max_{\|d\|\leq1}\langle g,d\rangle=-\|g\|_* .
+$$
+
+另外，$g\neq0$ 时 $\|g\|_*>0$：取 $d=g/\|g\|$，则 $\langle g,d\rangle=\|g\|_2^2/\|g\|>0$。
+
+</details>
+
 梯度在这把尺子下 **$L$-Lipschitz**，指 $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$：参数移动 $\|a-b\|$，梯度最多变化 $L$ 倍。$L$ 越大，损失越弯曲。
 
 #### 惩罚项替代的是被忽略的曲率
@@ -279,17 +413,33 @@ $$
 <details class="proof">
 <summary>证明</summary>
 
-由微积分基本定理，
+假设 $\mathcal L$ 可微，且梯度满足 $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$。
+
+第一步，把多元函数化成一元函数。令 $\varphi(\tau)=\mathcal L(w+\tau\Delta)$，$\tau\in[0,1]$。由链式法则，$\varphi'(\tau)=\langle\nabla\mathcal L(w+\tau\Delta),\Delta\rangle$。
+
+第二步，用微积分基本定理：
 
 $$
-\begin{aligned}
-\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle
-&=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau\\
-&\leq\int_0^1 L\tau\|\Delta\|^2\,d\tau=\frac{L}{2}\|\Delta\|^2.
-\end{aligned}
+\mathcal L(w+\Delta)-\mathcal L(w)=\varphi(1)-\varphi(0)=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta),\Delta\rangle\,d\tau .
 $$
 
-第二步用了对偶范数的不等式 $\langle h,\Delta\rangle\leq\|h\|_*\|\Delta\|$，以及 Lipschitz 条件 $\|\nabla\mathcal L(w+\tau\Delta)-g\|_*\leq L\tau\|\Delta\|$。
+第三步，减去线性项。因为 $\langle g,\Delta\rangle=\int_0^1\langle g,\Delta\rangle\,d\tau$，
+
+$$
+\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau .
+$$
+
+第四步，逐点估计被积函数。记 $h_\tau=\nabla\mathcal L(w+\tau\Delta)-g$。由对偶范数的性质 (1)，$\langle h_\tau,\Delta\rangle\leq\|h_\tau\|_*\|\Delta\|$。由 Lipschitz 条件（取 $a=w+\tau\Delta$、$b=w$，并注意 $g=\nabla\mathcal L(w)$），$\|h_\tau\|_*\leq L\|\tau\Delta\|=L\tau\|\Delta\|$。合起来，
+
+$$
+\langle h_\tau,\Delta\rangle\leq L\tau\|\Delta\|^2 .
+$$
+
+第五步，积分：$\int_0^1L\tau\|\Delta\|^2\,d\tau=\tfrac L2\|\Delta\|^2$。代回第三步并移项，
+
+$$
+\mathcal L(w+\Delta)\leq\mathcal L(w)+\langle g,\Delta\rangle+\frac L2\|\Delta\|^2 .
+$$
 
 </details>
 
@@ -320,7 +470,7 @@ d^\star\in\underset{\|d\|\leq1}{\operatorname{argmin}}\;\langle g,d\rangle,
 \qquad\langle g,d^\star\rangle=-\|g\|_*,
 $$
 
-其中第二个等式就是对偶范数的定义。
+其中第二个等式是上面对偶范数的性质 (3)。
 
 <div class="key" id="r3">
 
@@ -337,12 +487,39 @@ $$
 <details class="proof">
 <summary>证明</summary>
 
-设 $g\neq0$。此时 $\|d^\star\|=1$，否则把 $d^\star$ 放大还能让 $\langle g,d^\star\rangle=-\|g\|_*<0$ 更小。任取 $\Delta$，记 $t=\|\Delta\|$。由对偶范数的定义，$\langle g,\Delta\rangle\geq-t\|g\|_*$，且 $\Delta=t\,d^\star$ 时取等号。
+设 $g\neq0$（$g=0$ 时两个问题的解都是 $\Delta=0$）。由对偶范数的性质 (3)，$\langle g,d^\star\rangle=-\|g\|_*<0$。
 
-- 硬预算：$t\leq r$，所以目标值 $\geq-r\|g\|_*$，由 $r\,d^\star$ 取到。
-- 惩罚：目标值 $\geq-t\|g\|_*+t^2/(2\eta)$。这是 $t$ 的二次函数，在 $t=\eta\|g\|_*$ 处取最小值 $-\tfrac{\eta}{2}\|g\|_*^2$，由 $\eta\|g\|_*\,d^\star$ 取到。
+**第一步：$\|d^\star\|=1$。** 假设 $\|d^\star\|<1$。因为 $\langle g,d^\star\rangle\neq0$，$d^\star\neq0$。令 $\tilde d=d^\star/\|d^\star\|$，它仍在单位球内，并且 $\langle g,\tilde d\rangle=\langle g,d^\star\rangle/\|d^\star\|<\langle g,d^\star\rangle$（负数除以一个小于 1 的正数会更负），这与 $d^\star$ 是最小值点矛盾。
 
-若 $\eta\leq1/L$，代回上界可知每步损失至少下降 $\tfrac{\eta}{2}\|g\|_*^2$。
+**第二步：把一步拆成长度和方向。** 任取 $\Delta$，记 $t=\|\Delta\|\geq0$。由对偶范数的性质 (2)，
+
+$$
+\langle g,\Delta\rangle\geq-t\,\|g\|_* .
+$$
+
+而 $\Delta=t\,d^\star$ 时，$\|t\,d^\star\|=t$，且 $\langle g,t\,d^\star\rangle=t\langle g,d^\star\rangle=-t\|g\|_*$，等号成立。所以对每个固定的长度 $t$，最好的方向都是 $d^\star$，只剩下选 $t$。
+
+**第三步：硬预算。** 约束是 $t\leq r$。目标值 $\geq-t\|g\|_*\geq-r\|g\|_*$，第二个不等号用了 $t\leq r$ 和 $\|g\|_*>0$。$\Delta=r\,d^\star$ 取到 $-r\|g\|_*$，所以 $\Delta^\star_r=r\,d^\star$。
+
+**第四步：惩罚。** 目标值 $\geq-t\|g\|_*+\dfrac{t^2}{2\eta}$，$\Delta=t\,d^\star$ 时取等号。对右边配方：
+
+$$
+-t\|g\|_*+\frac{t^2}{2\eta}=\frac{1}{2\eta}\big(t-\eta\|g\|_*\big)^2-\frac{\eta}{2}\|g\|_*^2 ,
+$$
+
+在 $t=\eta\|g\|_*$ 时最小，最小值为 $-\tfrac\eta2\|g\|_*^2$。所以 $\Delta^\star_\eta=\eta\|g\|_*\,d^\star$。
+
+**第五步：保证下降。** 若 $\eta\leq1/L$，则 $\tfrac L2\leq\tfrac1{2\eta}$。代入结论 2 的上界，
+
+$$
+\begin{aligned}
+\mathcal L(w+\Delta^\star_\eta)&\leq\mathcal L(w)+\langle g,\Delta^\star_\eta\rangle+\frac{L}{2}\|\Delta^\star_\eta\|^2\\
+&\leq\mathcal L(w)+\langle g,\Delta^\star_\eta\rangle+\frac{1}{2\eta}\|\Delta^\star_\eta\|^2\\
+&=\mathcal L(w)-\frac{\eta}{2}\|g\|_*^2 ,
+\end{aligned}
+$$
+
+最后一个等号就是第四步算出的最小值。
 
 </details>
 
@@ -387,9 +564,21 @@ $L_2$ 尺子的最优方向是负梯度；$L_\infty$ 是负梯度的符号；$L_
 <details class="proof">
 <summary>证明</summary>
 
-- $L_2$：由 Cauchy–Schwarz，$\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$，$d=-g/\|g\|_2$ 时取等。
-- $L_\infty$：每个 $\lvert d_i\rvert\leq1$，所以 $\langle g,d\rangle=\sum_ig_id_i\geq-\sum_i\lvert g_i\rvert$，$d_i=-\operatorname{sign}(g_i)$ 时取等。
-- $L_1$：$\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty$，把预算全部放在最大坐标上时取等。若有多个坐标并列最大，最优解不唯一。
+每种情形都分两步：先给出对所有单位步都成立的下界，再找一个取到下界的 $d$。这个下界的绝对值就是对偶范数。
+
+**$L_2$。** 由 Cauchy–Schwarz 不等式 $\lvert\langle g,d\rangle\rvert\leq\|g\|_2\|d\|_2$，对 $\|d\|_2\leq1$ 有 $\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$。取 $d=-g/\|g\|_2$：$\|d\|_2=1$，且 $\langle g,d\rangle=-\langle g,g\rangle/\|g\|_2=-\|g\|_2^2/\|g\|_2=-\|g\|_2$。所以对偶范数是 $\|g\|_2$。
+
+**$L_\infty$。** 约束 $\|d\|_\infty\leq1$ 就是每个 $\lvert d_i\rvert\leq1$，各坐标互不牵连。每一项满足 $g_id_i\geq-\lvert g_i\rvert\lvert d_i\rvert\geq-\lvert g_i\rvert$，求和得 $\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert=-\|g\|_1$。取 $d_i=-\operatorname{sign}(g_i)$，每一项 $g_id_i=-\lvert g_i\rvert$，取到下界。（$g_i=0$ 的坐标对内积没有贡献，$d_i$ 取 $[-1,1]$ 中任何值都一样。）所以对偶范数是 $\|g\|_1$。
+
+**$L_1$。** 先逐项放大：$g_id_i\geq-\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\lvert d_i\rvert$，第二步用了 $\lvert g_i\rvert\leq\max_j\lvert g_j\rvert=\|g\|_\infty$。求和得
+
+$$
+\langle g,d\rangle\geq-\|g\|_\infty\sum_i\lvert d_i\rvert=-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty .
+$$
+
+取 $k$ 使 $\lvert g_k\rvert=\|g\|_\infty$，令 $d=-\operatorname{sign}(g_k)e_k$：$\|d\|_1=1$，$\langle g,d\rangle=-g_k\operatorname{sign}(g_k)=-\lvert g_k\rvert=-\|g\|_\infty$。所以对偶范数是 $\|g\|_\infty$。若有多个坐标并列最大，把预算按任意比例分给它们都能取到下界，最优解不唯一。
+
+**例子 $g=(3,4)^\top$。** $L_2$：$\|g\|_2=\sqrt{9+16}=5$，$d^\star=(-0.6,-0.8)$，$\langle g,d^\star\rangle=-1.8-3.2=-5$。$L_\infty$：$d^\star=(-1,-1)$，$\langle g,d^\star\rangle=-3-4=-7=-\|g\|_1$。$L_1$：$\lvert g_2\rvert=4>\lvert g_1\rvert=3$，所以 $k=2$，$d^\star=(0,-1)$，$\langle g,d^\star\rangle=-4=-\|g\|_\infty$。
 
 </details>
 
@@ -428,7 +617,41 @@ $$
 <details class="proof">
 <summary>证明</summary>
 
-令 $u=D^{1/2}\Delta$，则 $\|\Delta\|_D=\|u\|_2$，且 $\langle g,\Delta\rangle=\langle D^{-1/2}g,\,u\rangle$。问题化为普通 $L_2$ 情形：最优 $u$ 沿 $-D^{-1/2}g$，对偶范数为 $\|D^{-1/2}g\|_2=\|g\|_{D^{-1}}$。换回 $\Delta=D^{-1/2}u$ 即得上式。
+记 $D=\operatorname{diag}(D_{11},\ldots,D_{dd})$，$D_{ii}>0$，$D^{1/2}=\operatorname{diag}(\sqrt{D_{11}},\ldots,\sqrt{D_{dd}})$，$D^{-1/2}$ 为它的逆。这些矩阵都是对称的。
+
+**第一步：换变量。** 令 $u=D^{1/2}\Delta$，即 $\Delta=D^{-1/2}u$。则
+
+$$
+\|\Delta\|_D^2=\Delta^\top D\Delta=\Delta^\top D^{1/2}D^{1/2}\Delta=(D^{1/2}\Delta)^\top(D^{1/2}\Delta)=\|u\|_2^2 ,
+$$
+
+$$
+\langle g,\Delta\rangle=g^\top D^{-1/2}u=(D^{-1/2}g)^\top u=\langle\tilde g,u\rangle,\qquad\tilde g:=D^{-1/2}g .
+$$
+
+所以“在 $\|\Delta\|_D\leq1$ 中最小化 $\langle g,\Delta\rangle$”等价于“在 $\|u\|_2\leq1$ 中最小化 $\langle\tilde g,u\rangle$”。
+
+**第二步：套用 $L_2$ 的结论。** 最优 $u^\star=-\tilde g/\|\tilde g\|_2$，最小值为 $-\|\tilde g\|_2$。其中
+
+$$
+\|\tilde g\|_2^2=g^\top D^{-1/2}D^{-1/2}g=g^\top D^{-1}g=\|g\|_{D^{-1}}^2 ,
+$$
+
+所以对偶范数 $\|g\|_*=\|g\|_{D^{-1}}$。
+
+**第三步：换回 $\Delta$。**
+
+$$
+d^\star=D^{-1/2}u^\star=-\frac{D^{-1/2}D^{-1/2}g}{\|g\|_{D^{-1}}}=-\frac{D^{-1}g}{\|g\|_{D^{-1}}} .
+$$
+
+**第四步：惩罚式的步。** 由结论 3，
+
+$$
+\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star=\eta\,\|g\|_{D^{-1}}\cdot\Big(-\frac{D^{-1}g}{\|g\|_{D^{-1}}}\Big)=-\eta\,D^{-1}g ,
+$$
+
+逐坐标写就是 $\Delta^\star_{\eta,i}=-\eta\,g_i/D_{ii}$。
 
 </details>
 
@@ -480,13 +703,37 @@ Frobenius 尺子把梯度的所有奇异值按同一比例缩小，保留相对�
 <details class="proof">
 <summary>证明</summary>
 
-Frobenius 情形就是把矩阵所有元素看成一个向量，套用 $L_2$ 的结论。谱范数情形：若 $\|\Delta W\|_2\leq1$，则对单位向量 $u_i,v_i$ 有 $u_i^\top\Delta W v_i\geq-1$，所以
+**Frobenius。** $\langle G,\Delta W\rangle=\operatorname{tr}(G^\top\Delta W)=\sum_{i,j}G_{ij}\Delta W_{ij}=\langle\operatorname{vec}G,\operatorname{vec}\Delta W\rangle$，且 $\|\Delta W\|_F=\|\operatorname{vec}\Delta W\|_2$。所以这就是 $mn$ 维向量上的 $L_2$ 问题：$d^\star=-G/\|G\|_F$，对偶范数为 $\|G\|_F$。代入 $G=\sum_i\sigma_iu_iv_i^\top$，
 
 $$
-\langle G,\Delta W\rangle=\sum_i\sigma_i\,u_i^\top\Delta Wv_i\geq-\sum_i\sigma_i.
+d^\star=-\sum_i\frac{\sigma_i}{\|G\|_F}\,u_iv_i^\top ,
 $$
 
-$\Delta W=-UV^\top$ 的谱范数为一，并把每个 $v_i$ 映到 $-u_i$，于是取到下界。$G$ 秩亏时最优解不唯一。
+奇异方向不变，每个奇异值都除以同一个数 $\|G\|_F=\sqrt{\sum_i\sigma_i^2}$，相对大小保持不变。
+
+**谱范数，第一步：把内积按奇异方向展开。** 由 $G^\top=\sum_i\sigma_iv_iu_i^\top$，以及迹的线性和循环性质，
+
+$$
+\langle G,\Delta W\rangle=\operatorname{tr}\Big(\sum_i\sigma_iv_iu_i^\top\Delta W\Big)=\sum_i\sigma_i\operatorname{tr}\big(v_i\,(u_i^\top\Delta W)\big)=\sum_i\sigma_i\,u_i^\top\Delta W\,v_i ,
+$$
+
+最后一步用了 $\operatorname{tr}(v\,(u^\top M))=\operatorname{tr}((u^\top M)\,v)=u^\top Mv$（后者是一个标量）。
+
+**第二步：每一项的下界。** 设 $\|\Delta W\|_2\leq1$。由 Cauchy–Schwarz 和谱范数的定义，
+
+$$
+\lvert u_i^\top\Delta W\,v_i\rvert\leq\|u_i\|_2\,\|\Delta W\,v_i\|_2\leq\|\Delta W\|_2\,\|v_i\|_2\leq1 ,
+$$
+
+这里用了 $\|u_i\|_2=\|v_i\|_2=1$。所以 $u_i^\top\Delta Wv_i\geq-1$，再乘以 $\sigma_i>0$ 求和，
+
+$$
+\langle G,\Delta W\rangle\geq-\sum_i\sigma_i .
+$$
+
+**第三步：取到下界。** 令 $\Delta W=-UV^\top=-\sum_ju_jv_j^\top$。$V$ 的各列正交归一，$v_j^\top v_i=\mathbb 1[i=j]$，所以 $\Delta W\,v_i=-u_i$，从而 $u_i^\top\Delta W\,v_i=-u_i^\top u_i=-1$，每一项都取到 $-1$。它也满足约束：对任意 $x$，$\|UV^\top x\|_2=\|V^\top x\|_2\leq\|x\|_2$（$U$ 的列正交归一，保持长度；$V^\top x$ 是 $x$ 在 $V$ 的列张成的子空间上的坐标，长度不超过 $\|x\|_2$），所以 $\|-UV^\top\|_2\leq1$。
+
+**结论。** 最优方向 $d^\star=-UV^\top$，对偶范数是核范数 $\sum_i\sigma_i$。$G$ 秩亏时，可以在与 $U$、$V$ 的列都正交的方向上给 $\Delta W$ 加任意分量（只要谱范数不超过一），内积不变，所以最优解不唯一。
 
 </details>
 
@@ -550,6 +797,36 @@ $$
 这就是不带权重衰减的 Adam（[Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980)）。这个解释在"一步之内把 $D_t$ 看作固定"时是精确的；但它不意味着 $D_t$ 是 Hessian，尺子本身也随训练不断变化。
 
 它和 $L_\infty$ 也有联系。第一步有 $\widehat m_1=g_1$、$\widehat v_1=g_1^{\odot2}$，所以 $\Delta_{1,i}=-\eta_1g_{1,i}/(\lvert g_{1,i}\rvert+\varepsilon)\approx-\eta_1\operatorname{sign}(g_{1,i})$，近似 $L_\infty$ 的最优方向。之后分子和分母都汇总历史信息，就不再是简单的取符号了。
+
+<details class="proof"><summary>推导：偏差校正，以及第一步为什么接近取符号</summary>
+
+**展开 $m_t$。** 从 $m_0=0$ 出发，反复代入递推式：
+
+$$
+\begin{aligned}
+m_t&=(1-\beta_1)g_t+\beta_1m_{t-1}\\
+&=(1-\beta_1)g_t+\beta_1(1-\beta_1)g_{t-1}+\beta_1^2m_{t-2}\\
+&=\cdots=(1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}g_k .
+\end{aligned}
+$$
+
+各项权重之和是等比数列求和：
+
+$$
+(1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}=(1-\beta_1)\sum_{j=0}^{t-1}\beta_1^{\,j}=(1-\beta_1)\cdot\frac{1-\beta_1^t}{1-\beta_1}=1-\beta_1^t .
+$$
+
+所以即使每一步的梯度都等于同一个 $g$，也只有 $m_t=(1-\beta_1^t)\,g$，比 $g$ 小；$t$ 越小差得越多（$t=1$ 时只有 $(1-\beta_1)g$）。除以 $1-\beta_1^t$ 正好把权重之和恢复为 1，这就是 $\widehat m_t$。$v_t$ 完全同理，权重之和为 $1-\beta_2^t$。
+
+**第一步。** $t=1$ 时，$m_1=(1-\beta_1)g_1$，$\widehat m_1=m_1/(1-\beta_1)=g_1$；$v_1=(1-\beta_2)g_1^{\odot2}$，$\widehat v_1=g_1^{\odot2}$，所以 $\sqrt{\widehat v_{1,i}}=\lvert g_{1,i}\rvert$。代入更新式，
+
+$$
+\Delta_{1,i}=-\eta_1\,\frac{g_{1,i}}{\lvert g_{1,i}\rvert+\varepsilon}.
+$$
+
+当 $\lvert g_{1,i}\rvert\gg\varepsilon$ 时，分式约等于 $g_{1,i}/\lvert g_{1,i}\rvert=\operatorname{sign}(g_{1,i})$。
+
+</details>
 
 #### Muon：谱范数尺子 + 硬预算
 

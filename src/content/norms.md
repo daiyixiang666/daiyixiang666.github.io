@@ -105,17 +105,51 @@ This is the largest output size possible under a unit input budget. The input an
 
 <details class="proof"><summary>Derivation: why induced L1 is the largest column sum and induced L∞ the largest row sum</summary>
 
-**Induced $L_1$.** Write $Ax$ as a combination of columns, $Ax=\sum_jx_ja_{:,j}$, where $a_{:,j}$ is column $j$. By the triangle inequality,
+**Induced $L_1$.** Let $a_{:,j}$ be column $j$, $c_j=\|a_{:,j}\|_1=\sum_i\lvert a_{ij}\rvert$ its absolute sum, and $c_{\max}=\max_jc_j$.
+
+Step 1. Write $Ax$ as a combination of the columns:
 
 $$
-\|Ax\|_1\leq\sum_j\lvert x_j\rvert\,\|a_{:,j}\|_1\leq\Big(\max_j\|a_{:,j}\|_1\Big)\|x\|_1 .
+Ax=\sum_{j=1}^n x_j\,a_{:,j}.
 $$
 
-Equality holds for $x=e_{j^\star}$, where $j^\star$ is the column with the largest absolute sum, so $\|A\|_1=\max_j\sum_i\lvert a_{ij}\rvert$.
+Step 2. Apply the triangle inequality for the vector $L_1$ norm, then homogeneity $\|x_ja_{:,j}\|_1=\lvert x_j\rvert\,\|a_{:,j}\|_1$:
 
-**Induced $L_\infty$.** Output $i$ is $(Ax)_i=\sum_ja_{ij}x_j$. When $\|x\|_\infty\leq1$, $\lvert(Ax)_i\rvert\leq\sum_j\lvert a_{ij}\rvert$. Taking $x_j=\operatorname{sign}(a_{i^\star j})$, where $i^\star$ is the row with the largest absolute sum, makes output $i^\star$ equal that row's absolute sum, so $\|A\|_\infty=\max_i\sum_j\lvert a_{ij}\rvert$.
+$$
+\|Ax\|_1\leq\sum_j\|x_j\,a_{:,j}\|_1=\sum_j\lvert x_j\rvert\,c_j .
+$$
 
-Section 3 shows that induced $L_2$ is the largest singular value.
+Step 3. Each $c_j\leq c_{\max}$, so
+
+$$
+\sum_j\lvert x_j\rvert\,c_j\leq c_{\max}\sum_j\lvert x_j\rvert=c_{\max}\|x\|_1 .
+$$
+
+Hence $\|Ax\|_1\leq c_{\max}$ for every $\|x\|_1\leq1$, that is, $\|A\|_1\leq c_{\max}$.
+
+Step 4. The bound is attained. Let column $j^\star$ have the largest absolute sum and take $x=e_{j^\star}$ (entry $j^\star$ equal to 1, the rest 0). Then $\|x\|_1=1$, $Ax=a_{:,j^\star}$ and $\|Ax\|_1=c_{\max}$. So $\|A\|_1=c_{\max}=\max_j\sum_i\lvert a_{ij}\rvert$.
+
+**Induced $L_\infty$.** Let $\rho_i=\sum_j\lvert a_{ij}\rvert$ be the absolute sum of row $i$, and $\rho_{\max}=\max_i\rho_i$.
+
+Step 1. Take any $\|x\|_\infty\leq1$, so every $\lvert x_j\rvert\leq1$. Output $i$ satisfies
+
+$$
+\lvert(Ax)_i\rvert=\Big\lvert\sum_ja_{ij}x_j\Big\rvert\leq\sum_j\lvert a_{ij}\rvert\,\lvert x_j\rvert\leq\sum_j\lvert a_{ij}\rvert=\rho_i ,
+$$
+
+where the first inequality is the scalar triangle inequality and the second uses $\lvert x_j\rvert\leq1$.
+
+Step 2. Take the maximum over $i$: $\|Ax\|_\infty=\max_i\lvert(Ax)_i\rvert\leq\rho_{\max}$, so $\|A\|_\infty\leq\rho_{\max}$.
+
+Step 3. Let row $i^\star$ have the largest absolute sum and take $x_j=\operatorname{sign}(a_{i^\star j})$ (with $x_j=1$ where $a_{i^\star j}=0$). Then $\|x\|_\infty\leq1$ and
+
+$$
+(Ax)_{i^\star}=\sum_ja_{i^\star j}\operatorname{sign}(a_{i^\star j})=\sum_j\lvert a_{i^\star j}\rvert=\rho_{\max},
+$$
+
+so $\|Ax\|_\infty\geq\rho_{\max}$. The two bounds meet: $\|A\|_\infty=\max_i\sum_j\lvert a_{ij}\rvert$.
+
+Induced $L_2$ equals the largest singular value; see Section 3.
 
 </details>
 
@@ -153,15 +187,47 @@ $$
 
 <details class="proof"><summary>Derivation</summary>
 
-**Spectral norm.** Orthogonal matrices preserve Euclidean length, so $\|Ax\|_2=\|U\Sigma V^\top x\|_2=\|\Sigma y\|_2$ with $y=V^\top x$ and $\|y\|_2=\|x\|_2$. Then
+First, the facts we need. In the singular value decomposition $A=U\Sigma V^\top$, $U\in\mathbb R^{m\times m}$ and $V\in\mathbb R^{n\times n}$ are orthogonal ($U^\top U=I$, $V^\top V=VV^\top=I$), and $\Sigma$ is an $m\times n$ rectangular diagonal matrix with diagonal entries $\sigma_1\geq\sigma_2\geq\cdots\geq0$. Orthogonal matrices preserve Euclidean length: $\|Uz\|_2^2=z^\top U^\top Uz=z^\top z=\|z\|_2^2$.
+
+**Spectral norm.**
+
+Step 1. Let $y=V^\top x$. $V^\top$ is also orthogonal, so $\|y\|_2=\|x\|_2$; and since $V$ is invertible, $y$ ranges over all unit vectors as $x$ does.
+
+Step 2. $Ax=U\Sigma V^\top x=U(\Sigma y)$. $U$ preserves length, so $\|Ax\|_2=\|\Sigma y\|_2$.
+
+Step 3. Entry $k$ of $\Sigma y$ is $\sigma_ky_k$ (entries beyond the diagonal are zero), so
 
 $$
-\|\Sigma y\|_2^2=\sum_k\sigma_k^2y_k^2\leq\sigma_1^2\sum_ky_k^2=\sigma_1^2\|x\|_2^2,
+\|\Sigma y\|_2^2=\sum_k\sigma_k^2y_k^2\leq\sigma_1^2\sum_ky_k^2=\sigma_1^2\|y\|_2^2=\sigma_1^2\|x\|_2^2 ,
 $$
 
-with equality for $y=e_1$, that is $x=v_1$, the first right singular vector.
+where the inequality uses $\sigma_k^2\leq\sigma_1^2$ for every $k$. Hence $\|Ax\|_2\leq\sigma_1\|x\|_2$, that is, $\|A\|_2\leq\sigma_1$.
 
-**Frobenius norm.** $(A^\top A)_{jj}=\sum_ia_{ij}^2$ is the squared length of column $j$, so $\operatorname{tr}(A^\top A)$ is the sum of all squared entries. On the other hand $A^\top A=V\Sigma^2V^\top$, and the trace is invariant under similarity, so $\operatorname{tr}(A^\top A)=\operatorname{tr}(\Sigma^2)=\sum_k\sigma_k^2$.
+Step 4. Take $y=e_1$, that is, $x=Ve_1=v_1$ (the first column of $V$, the first right singular vector). Then $\|\Sigma y\|_2=\sigma_1$. The bound is attained, so $\|A\|_2=\sigma_1$.
+
+**Frobenius norm.**
+
+Step 1. Entry $(j,j)$ of $A^\top A$ is $(A^\top A)_{jj}=\sum_ia_{ij}a_{ij}=\sum_ia_{ij}^2$, the squared length of column $j$. Summing over $j$,
+
+$$
+\operatorname{tr}(A^\top A)=\sum_j\sum_ia_{ij}^2=\|A\|_F^2 .
+$$
+
+Step 2. Substitute the SVD: $A^\top A=V\Sigma^\top U^\top U\Sigma V^\top=V(\Sigma^\top\Sigma)V^\top$, where $\Sigma^\top\Sigma$ is $n\times n$ diagonal with entries $\sigma_k^2$.
+
+Step 3. Use the cyclic property of the trace, $\operatorname{tr}(XY)=\operatorname{tr}(YX)$:
+
+$$
+\operatorname{tr}(A^\top A)=\operatorname{tr}\big(V(\Sigma^\top\Sigma)V^\top\big)=\operatorname{tr}\big((\Sigma^\top\Sigma)V^\top V\big)=\operatorname{tr}(\Sigma^\top\Sigma)=\sum_k\sigma_k^2 .
+$$
+
+**Why the image of the unit circle is an ellipse with the singular values as semiaxes.** Take the $2\times2$ case with $\sigma_2>0$. Write a unit input as $x=Vy$ with $\|y\|_2=1$; the output is $Ax=U\Sigma y$. In coordinates along the columns $u_1,u_2$ of $U$, the output is $z=U^\top Ax=\Sigma y=(\sigma_1y_1,\ \sigma_2y_2)$. From $y_1^2+y_2^2=1$,
+
+$$
+\frac{z_1^2}{\sigma_1^2}+\frac{z_2^2}{\sigma_2^2}=1 ,
+$$
+
+an ellipse with semiaxis $\sigma_1$ along $u_1$ and $\sigma_2$ along $u_2$. The longest semiaxis comes from $y=e_1$, the same input that attains the spectral norm.
 
 </details>
 
@@ -177,6 +243,18 @@ $$
 
 </div>
 
+<details class="proof"><summary>Derivation: the inequality between the two norms</summary>
+
+Let $A\neq0$ have rank $r$ and nonzero singular values $\sigma_1\geq\cdots\geq\sigma_r>0$; the rest are zero, so $\|A\|_F^2=\sum_{k=1}^r\sigma_k^2$.
+
+Left side: $\sum_{k=1}^r\sigma_k^2\geq\sigma_1^2$, since the right-hand side is just the first term and the other terms are nonnegative. Taking square roots, $\|A\|_F\geq\sigma_1=\|A\|_2$.
+
+Right side: each term satisfies $\sigma_k^2\leq\sigma_1^2$ and there are $r$ terms, so $\sum_{k=1}^r\sigma_k^2\leq r\sigma_1^2$. Taking square roots, $\|A\|_F\leq\sqrt r\,\|A\|_2$.
+
+The left inequality is an equality exactly when $r=1$, the right one exactly when all nonzero singular values are equal. For example, all $n$ singular values of $I_n$ are 1, and $\|I_n\|_F=\sqrt n=\sqrt n\,\|I_n\|_2$.
+
+</details>
+
 #### Compare their unit balls on a matrix slice
 
 A $2\times2$ matrix lives in a four-dimensional space of entries. We can draw a two-dimensional slice by restricting it to $A=\operatorname{diag}(a,b)$:
@@ -185,6 +263,20 @@ $$
 \|A\|_2=\max(|a|,|b|),\qquad
 \|A\|_F=\sqrt{a^2+b^2}.
 $$
+
+<details class="proof"><summary>Derivation: the two norms of a diagonal matrix</summary>
+
+The Frobenius norm follows from the definition: the only nonzero entries are $a$ and $b$, so $\|A\|_F=\sqrt{a^2+b^2}$.
+
+Spectral norm: for any $x=(x_1,x_2)^\top$, $Ax=(ax_1,\ bx_2)^\top$, so
+
+$$
+\|Ax\|_2^2=a^2x_1^2+b^2x_2^2\leq\max(a^2,b^2)\,(x_1^2+x_2^2)=\max(a^2,b^2)\,\|x\|_2^2 .
+$$
+
+If $\lvert a\rvert\geq\lvert b\rvert$, $x=e_1$ gives $\|Ax\|_2=\lvert a\rvert$; otherwise $x=e_2$ gives $\lvert b\rvert$. So $\|A\|_2=\max(\lvert a\rvert,\lvert b\rvert)$. Put differently, the singular values of $\operatorname{diag}(a,b)$ are $\lvert a\rvert$ and $\lvert b\rvert$.
+
+</details>
 
 <div class="widget" data-widget="matrixslice">
 <figure>
@@ -218,6 +310,30 @@ The characteristic polynomial of $A^\top A$ is $\lambda^2-9\lambda+4$ (trace 9, 
 | Entrywise $L_1$ | $1+2+0+2=5$ |
 
 </div>
+
+<details class="proof"><summary>Derivation: each entry of the table</summary>
+
+**Column and row sums.** Column 1, $(1,0)^\top$, has absolute sum $1$; column 2, $(2,2)^\top$, has $4$. The largest column sum, $4$, is the induced $L_1$ norm. Row 1, $(1,2)$, has absolute sum $3$; row 2, $(0,2)$, has $2$. The largest row sum, $3$, is the induced $L_\infty$ norm.
+
+**$A^\top A$.**
+
+$$
+A^\top A=\begin{pmatrix}1&0\\2&2\end{pmatrix}\begin{pmatrix}1&2\\0&2\end{pmatrix}
+=\begin{pmatrix}1\cdot1+0\cdot0&1\cdot2+0\cdot2\\2\cdot1+2\cdot0&2\cdot2+2\cdot2\end{pmatrix}
+=\begin{pmatrix}1&2\\2&8\end{pmatrix}.
+$$
+
+**Eigenvalues.** The characteristic polynomial of a $2\times2$ matrix $M$ is $\det(\lambda I-M)=\lambda^2-\operatorname{tr}(M)\,\lambda+\det M$. Here $\operatorname{tr}=1+8=9$ and $\det=1\cdot8-2\cdot2=4$, so we solve $\lambda^2-9\lambda+4=0$. By the quadratic formula,
+
+$$
+\lambda=\frac{9\pm\sqrt{81-16}}{2}=\frac{9\pm\sqrt{65}}{2},\qquad\lambda_1\approx8.531,\quad\lambda_2\approx0.469 .
+$$
+
+**Singular values.** Section 3 showed $A^\top A=V(\Sigma^\top\Sigma)V^\top$, so the eigenvalues of $A^\top A$ are the $\sigma_k^2$. Hence $\sigma_1=\sqrt{\lambda_1}\approx2.921$ and $\sigma_2=\sqrt{\lambda_2}\approx0.685$.
+
+**Two checks.** $\sigma_1^2+\sigma_2^2=\lambda_1+\lambda_2=9$, matching $\|A\|_F^2=1+4+0+4=9$; and $\sigma_1\sigma_2=\sqrt{\lambda_1\lambda_2}=\sqrt4=2$, matching $\lvert\det A\rvert=\lvert1\cdot2-2\cdot0\rvert=2$.
+
+</details>
 
 The equality between Frobenius and induced $L_\infty$ in this example is coincidental. Their definitions are different.
 
@@ -264,6 +380,24 @@ $$
 
 the largest inner product $g$ can have with a step of unit size. The definition immediately gives $\langle g,\Delta\rangle\geq-\|g\|_*\|\Delta\|$: a step of size $\|\Delta\|$ under this ruler decreases the first-order term by at most $\|g\|_*\|\Delta\|$.
 
+<details class="proof"><summary>Derivation: three properties of the dual norm</summary>
+
+Three properties are used repeatedly below. All follow from the definition $\|g\|_*=\max_{\|d\|\leq1}\langle g,d\rangle$. (The maximum exists because the unit ball is closed and bounded and $\langle g,d\rangle$ is continuous in $d$.)
+
+**(1) $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$.** For $\Delta=0$ both sides are 0. For $\Delta\neq0$, $d=\Delta/\|\Delta\|$ has $\|d\|=1$, so $\langle g,d\rangle\leq\|g\|_*$. Multiplying both sides by $\|\Delta\|>0$ and using linearity of the inner product gives $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$.
+
+**(2) $\langle g,\Delta\rangle\geq-\|g\|_*\|\Delta\|$.** Apply (1) to $-\Delta$. A norm satisfies $\|-\Delta\|=\|\Delta\|$, so $\langle g,-\Delta\rangle\leq\|g\|_*\|\Delta\|$, that is, $-\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$. This is the inequality in the text.
+
+**(3) $\min_{\|d\|\leq1}\langle g,d\rangle=-\|g\|_*$.** The unit ball is symmetric about the origin ($\|d\|\leq1$ if and only if $\|-d\|\leq1$), so replacing $d$ by $-d$ leaves the feasible set unchanged:
+
+$$
+\min_{\|d\|\leq1}\langle g,d\rangle=\min_{\|d\|\leq1}\langle g,-d\rangle=-\max_{\|d\|\leq1}\langle g,d\rangle=-\|g\|_* .
+$$
+
+Also, $\|g\|_*>0$ when $g\neq0$: take $d=g/\|g\|$, so that $\langle g,d\rangle=\|g\|_2^2/\|g\|>0$.
+
+</details>
+
 The gradient is **$L$-Lipschitz** under this ruler if $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$: moving the parameters by $\|a-b\|$ changes the gradient by at most $L$ times that. The larger $L$, the more curved the loss.
 
 #### The penalty stands in for the curvature we ignored
@@ -279,17 +413,33 @@ The right-hand side is an **upper bound** on the true loss: the linear term buys
 <details class="proof">
 <summary>Proof</summary>
 
-By the fundamental theorem of calculus,
+Assume $\mathcal L$ is differentiable and its gradient satisfies $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$.
+
+Step 1. Reduce to a function of one variable. Let $\varphi(\tau)=\mathcal L(w+\tau\Delta)$ for $\tau\in[0,1]$. By the chain rule, $\varphi'(\tau)=\langle\nabla\mathcal L(w+\tau\Delta),\Delta\rangle$.
+
+Step 2. By the fundamental theorem of calculus,
 
 $$
-\begin{aligned}
-\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle
-&=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau\\
-&\leq\int_0^1 L\tau\|\Delta\|^2\,d\tau=\frac{L}{2}\|\Delta\|^2.
-\end{aligned}
+\mathcal L(w+\Delta)-\mathcal L(w)=\varphi(1)-\varphi(0)=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta),\Delta\rangle\,d\tau .
 $$
 
-The second step uses the dual-norm inequality $\langle h,\Delta\rangle\leq\|h\|_*\|\Delta\|$ and the Lipschitz condition $\|\nabla\mathcal L(w+\tau\Delta)-g\|_*\leq L\tau\|\Delta\|$.
+Step 3. Subtract the linear term. Since $\langle g,\Delta\rangle=\int_0^1\langle g,\Delta\rangle\,d\tau$,
+
+$$
+\mathcal L(w+\Delta)-\mathcal L(w)-\langle g,\Delta\rangle=\int_0^1\langle\nabla\mathcal L(w+\tau\Delta)-g,\,\Delta\rangle\,d\tau .
+$$
+
+Step 4. Bound the integrand pointwise. Let $h_\tau=\nabla\mathcal L(w+\tau\Delta)-g$. By property (1) of the dual norm, $\langle h_\tau,\Delta\rangle\leq\|h_\tau\|_*\|\Delta\|$. By the Lipschitz condition (with $a=w+\tau\Delta$, $b=w$, and $g=\nabla\mathcal L(w)$), $\|h_\tau\|_*\leq L\|\tau\Delta\|=L\tau\|\Delta\|$. Together,
+
+$$
+\langle h_\tau,\Delta\rangle\leq L\tau\|\Delta\|^2 .
+$$
+
+Step 5. Integrate: $\int_0^1L\tau\|\Delta\|^2\,d\tau=\tfrac L2\|\Delta\|^2$. Substituting into Step 3 and rearranging,
+
+$$
+\mathcal L(w+\Delta)\leq\mathcal L(w)+\langle g,\Delta\rangle+\frac L2\|\Delta\|^2 .
+$$
 
 </details>
 
@@ -320,7 +470,7 @@ d^\star\in\underset{\|d\|\leq1}{\operatorname{argmin}}\;\langle g,d\rangle,
 \qquad\langle g,d^\star\rangle=-\|g\|_*,
 $$
 
-where the second equality is the definition of the dual norm.
+where the second equality is property (3) of the dual norm above.
 
 <div class="key" id="r3">
 
@@ -337,12 +487,39 @@ The direction is set by the ruler alone and does not depend on the learning rate
 <details class="proof">
 <summary>Proof</summary>
 
-Let $g\neq0$. Then $\|d^\star\|=1$, since otherwise scaling $d^\star$ up would make $\langle g,d^\star\rangle=-\|g\|_*<0$ even smaller. Take any $\Delta$ and write $t=\|\Delta\|$. By the definition of the dual norm, $\langle g,\Delta\rangle\geq-t\|g\|_*$, with equality at $\Delta=t\,d^\star$.
+Assume $g\neq0$ (for $g=0$ both problems are solved by $\Delta=0$). By property (3) of the dual norm, $\langle g,d^\star\rangle=-\|g\|_*<0$.
 
-- Hard budget: $t\leq r$, so the objective is $\geq-r\|g\|_*$, attained by $r\,d^\star$.
-- Penalty: the objective is $\geq-t\|g\|_*+t^2/(2\eta)$, a quadratic in $t$ minimized at $t=\eta\|g\|_*$ with value $-\tfrac{\eta}{2}\|g\|_*^2$, attained by $\eta\|g\|_*\,d^\star$.
+**Step 1: $\|d^\star\|=1$.** Suppose $\|d^\star\|<1$. Since $\langle g,d^\star\rangle\neq0$, $d^\star\neq0$. Let $\tilde d=d^\star/\|d^\star\|$. It is still in the unit ball, and $\langle g,\tilde d\rangle=\langle g,d^\star\rangle/\|d^\star\|<\langle g,d^\star\rangle$ (dividing a negative number by a positive number below 1 makes it more negative), contradicting that $d^\star$ is a minimizer.
 
-If $\eta\leq1/L$, plugging this step into the upper bound shows the loss drops by at least $\tfrac{\eta}{2}\|g\|_*^2$ per step.
+**Step 2: split a step into length and direction.** Take any $\Delta$ and let $t=\|\Delta\|\geq0$. By property (2) of the dual norm,
+
+$$
+\langle g,\Delta\rangle\geq-t\,\|g\|_* .
+$$
+
+For $\Delta=t\,d^\star$ we have $\|t\,d^\star\|=t$ and $\langle g,t\,d^\star\rangle=t\langle g,d^\star\rangle=-t\|g\|_*$, so equality holds. For every fixed length $t$ the best direction is $d^\star$, and only $t$ remains to be chosen.
+
+**Step 3: hard budget.** The constraint is $t\leq r$. The objective is $\geq-t\|g\|_*\geq-r\|g\|_*$, where the second inequality uses $t\leq r$ and $\|g\|_*>0$. $\Delta=r\,d^\star$ attains $-r\|g\|_*$, so $\Delta^\star_r=r\,d^\star$.
+
+**Step 4: penalty.** The objective is $\geq-t\|g\|_*+\dfrac{t^2}{2\eta}$, with equality at $\Delta=t\,d^\star$. Completing the square,
+
+$$
+-t\|g\|_*+\frac{t^2}{2\eta}=\frac{1}{2\eta}\big(t-\eta\|g\|_*\big)^2-\frac{\eta}{2}\|g\|_*^2 ,
+$$
+
+which is smallest at $t=\eta\|g\|_*$, with minimum $-\tfrac\eta2\|g\|_*^2$. So $\Delta^\star_\eta=\eta\|g\|_*\,d^\star$.
+
+**Step 5: guaranteed decrease.** If $\eta\leq1/L$, then $\tfrac L2\leq\tfrac1{2\eta}$. Substituting into the bound of Result 2,
+
+$$
+\begin{aligned}
+\mathcal L(w+\Delta^\star_\eta)&\leq\mathcal L(w)+\langle g,\Delta^\star_\eta\rangle+\frac{L}{2}\|\Delta^\star_\eta\|^2\\
+&\leq\mathcal L(w)+\langle g,\Delta^\star_\eta\rangle+\frac{1}{2\eta}\|\Delta^\star_\eta\|^2\\
+&=\mathcal L(w)-\frac{\eta}{2}\|g\|_*^2 ,
+\end{aligned}
+$$
+
+where the last equality is the minimum computed in Step 4.
 
 </details>
 
@@ -387,9 +564,21 @@ Intuitively:
 <details class="proof">
 <summary>Proof</summary>
 
-- $L_2$: by Cauchy–Schwarz, $\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$, with equality at $d=-g/\|g\|_2$.
-- $L_\infty$: each $\lvert d_i\rvert\leq1$, so $\langle g,d\rangle=\sum_ig_id_i\geq-\sum_i\lvert g_i\rvert$, with equality at $d_i=-\operatorname{sign}(g_i)$.
-- $L_1$: $\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty$, with equality when the whole budget goes to a largest coordinate. With ties, the optimum is not unique.
+Each case has two steps: a lower bound that holds for every unit step, then a $d$ that attains it. The absolute value of the bound is the dual norm.
+
+**$L_2$.** By the Cauchy–Schwarz inequality $\lvert\langle g,d\rangle\rvert\leq\|g\|_2\|d\|_2$, every $\|d\|_2\leq1$ gives $\langle g,d\rangle\geq-\|g\|_2\|d\|_2\geq-\|g\|_2$. Take $d=-g/\|g\|_2$: then $\|d\|_2=1$ and $\langle g,d\rangle=-\langle g,g\rangle/\|g\|_2=-\|g\|_2^2/\|g\|_2=-\|g\|_2$. So the dual norm is $\|g\|_2$.
+
+**$L_\infty$.** The constraint $\|d\|_\infty\leq1$ means $\lvert d_i\rvert\leq1$ for every $i$, with no coupling between coordinates. Each term satisfies $g_id_i\geq-\lvert g_i\rvert\lvert d_i\rvert\geq-\lvert g_i\rvert$; summing, $\langle g,d\rangle\geq-\sum_i\lvert g_i\rvert=-\|g\|_1$. With $d_i=-\operatorname{sign}(g_i)$ each term equals $-\lvert g_i\rvert$, which attains the bound. (A coordinate with $g_i=0$ contributes nothing, so any $d_i\in[-1,1]$ works there.) So the dual norm is $\|g\|_1$.
+
+**$L_1$.** Bound each term first: $g_id_i\geq-\lvert g_i\rvert\lvert d_i\rvert\geq-\|g\|_\infty\lvert d_i\rvert$, using $\lvert g_i\rvert\leq\max_j\lvert g_j\rvert=\|g\|_\infty$. Summing,
+
+$$
+\langle g,d\rangle\geq-\|g\|_\infty\sum_i\lvert d_i\rvert=-\|g\|_\infty\|d\|_1\geq-\|g\|_\infty .
+$$
+
+Pick $k$ with $\lvert g_k\rvert=\|g\|_\infty$ and set $d=-\operatorname{sign}(g_k)e_k$: then $\|d\|_1=1$ and $\langle g,d\rangle=-g_k\operatorname{sign}(g_k)=-\lvert g_k\rvert=-\|g\|_\infty$. So the dual norm is $\|g\|_\infty$. If several coordinates tie for the maximum, splitting the budget among them in any proportion also attains the bound, so the optimum is not unique.
+
+**Example $g=(3,4)^\top$.** $L_2$: $\|g\|_2=\sqrt{9+16}=5$, $d^\star=(-0.6,-0.8)$, $\langle g,d^\star\rangle=-1.8-3.2=-5$. $L_\infty$: $d^\star=(-1,-1)$, $\langle g,d^\star\rangle=-3-4=-7=-\|g\|_1$. $L_1$: $\lvert g_2\rvert=4>\lvert g_1\rvert=3$, so $k=2$, $d^\star=(0,-1)$ and $\langle g,d^\star\rangle=-4=-\|g\|_\infty$.
 
 </details>
 
@@ -428,7 +617,41 @@ Each coordinate's gradient is divided by its own cost of movement: expensive coo
 <details class="proof">
 <summary>Proof</summary>
 
-Let $u=D^{1/2}\Delta$. Then $\|\Delta\|_D=\|u\|_2$ and $\langle g,\Delta\rangle=\langle D^{-1/2}g,\,u\rangle$, so this is the plain $L_2$ case: the best $u$ points along $-D^{-1/2}g$, and the dual norm is $\|D^{-1/2}g\|_2=\|g\|_{D^{-1}}$. Mapping back with $\Delta=D^{-1/2}u$ gives the result.
+Write $D=\operatorname{diag}(D_{11},\ldots,D_{dd})$ with $D_{ii}>0$, $D^{1/2}=\operatorname{diag}(\sqrt{D_{11}},\ldots,\sqrt{D_{dd}})$, and $D^{-1/2}$ for its inverse. All of these matrices are symmetric.
+
+**Step 1: change variables.** Let $u=D^{1/2}\Delta$, so $\Delta=D^{-1/2}u$. Then
+
+$$
+\|\Delta\|_D^2=\Delta^\top D\Delta=\Delta^\top D^{1/2}D^{1/2}\Delta=(D^{1/2}\Delta)^\top(D^{1/2}\Delta)=\|u\|_2^2 ,
+$$
+
+$$
+\langle g,\Delta\rangle=g^\top D^{-1/2}u=(D^{-1/2}g)^\top u=\langle\tilde g,u\rangle,\qquad\tilde g:=D^{-1/2}g .
+$$
+
+So minimizing $\langle g,\Delta\rangle$ over $\|\Delta\|_D\leq1$ is the same as minimizing $\langle\tilde g,u\rangle$ over $\|u\|_2\leq1$.
+
+**Step 2: apply the $L_2$ result.** The optimum is $u^\star=-\tilde g/\|\tilde g\|_2$ with minimum $-\|\tilde g\|_2$, where
+
+$$
+\|\tilde g\|_2^2=g^\top D^{-1/2}D^{-1/2}g=g^\top D^{-1}g=\|g\|_{D^{-1}}^2 ,
+$$
+
+so the dual norm is $\|g\|_*=\|g\|_{D^{-1}}$.
+
+**Step 3: map back to $\Delta$.**
+
+$$
+d^\star=D^{-1/2}u^\star=-\frac{D^{-1/2}D^{-1/2}g}{\|g\|_{D^{-1}}}=-\frac{D^{-1}g}{\|g\|_{D^{-1}}} .
+$$
+
+**Step 4: the penalty step.** By Result 3,
+
+$$
+\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star=\eta\,\|g\|_{D^{-1}}\cdot\Big(-\frac{D^{-1}g}{\|g\|_{D^{-1}}}\Big)=-\eta\,D^{-1}g ,
+$$
+
+or, coordinate by coordinate, $\Delta^\star_{\eta,i}=-\eta\,g_i/D_{ii}$.
 
 </details>
 
@@ -480,13 +703,37 @@ This is the vector picture again, applied to singular values: the Frobenius norm
 <details class="proof">
 <summary>Proof</summary>
 
-The Frobenius case is the $L_2$ result applied to all entries as one vector. For the spectral case: if $\|\Delta W\|_2\leq1$, then $u_i^\top\Delta W v_i\geq-1$ for the unit vectors $u_i,v_i$, so
+**Frobenius.** $\langle G,\Delta W\rangle=\operatorname{tr}(G^\top\Delta W)=\sum_{i,j}G_{ij}\Delta W_{ij}=\langle\operatorname{vec}G,\operatorname{vec}\Delta W\rangle$ and $\|\Delta W\|_F=\|\operatorname{vec}\Delta W\|_2$, so this is the $L_2$ problem on $mn$-dimensional vectors: $d^\star=-G/\|G\|_F$, with dual norm $\|G\|_F$. Substituting $G=\sum_i\sigma_iu_iv_i^\top$,
 
 $$
-\langle G,\Delta W\rangle=\sum_i\sigma_i\,u_i^\top\Delta Wv_i\geq-\sum_i\sigma_i.
+d^\star=-\sum_i\frac{\sigma_i}{\|G\|_F}\,u_iv_i^\top ,
 $$
 
-$\Delta W=-UV^\top$ has spectral norm one and maps each $v_i$ to $-u_i$, so it attains the bound. When $G$ is rank-deficient the optimum is not unique.
+so the singular directions are unchanged and every singular value is divided by the same number $\|G\|_F=\sqrt{\sum_i\sigma_i^2}$, which keeps their relative sizes.
+
+**Spectral norm, step 1: expand the inner product along singular directions.** Using $G^\top=\sum_i\sigma_iv_iu_i^\top$ and the linearity and cyclic property of the trace,
+
+$$
+\langle G,\Delta W\rangle=\operatorname{tr}\Big(\sum_i\sigma_iv_iu_i^\top\Delta W\Big)=\sum_i\sigma_i\operatorname{tr}\big(v_i\,(u_i^\top\Delta W)\big)=\sum_i\sigma_i\,u_i^\top\Delta W\,v_i ,
+$$
+
+where the last step uses $\operatorname{tr}(v\,(u^\top M))=\operatorname{tr}((u^\top M)\,v)=u^\top Mv$ (a scalar).
+
+**Step 2: a lower bound on each term.** Let $\|\Delta W\|_2\leq1$. By Cauchy–Schwarz and the definition of the spectral norm,
+
+$$
+\lvert u_i^\top\Delta W\,v_i\rvert\leq\|u_i\|_2\,\|\Delta W\,v_i\|_2\leq\|\Delta W\|_2\,\|v_i\|_2\leq1 ,
+$$
+
+using $\|u_i\|_2=\|v_i\|_2=1$. So $u_i^\top\Delta Wv_i\geq-1$; multiplying by $\sigma_i>0$ and summing,
+
+$$
+\langle G,\Delta W\rangle\geq-\sum_i\sigma_i .
+$$
+
+**Step 3: attain the bound.** Let $\Delta W=-UV^\top=-\sum_ju_jv_j^\top$. The columns of $V$ are orthonormal, $v_j^\top v_i=\mathbb 1[i=j]$, so $\Delta W\,v_i=-u_i$ and $u_i^\top\Delta W\,v_i=-u_i^\top u_i=-1$: every term reaches $-1$. It is also feasible: for any $x$, $\|UV^\top x\|_2=\|V^\top x\|_2\leq\|x\|_2$ (the orthonormal columns of $U$ preserve length, and $V^\top x$ holds the coordinates of $x$ in the span of the columns of $V$, so it is no longer than $x$), hence $\|-UV^\top\|_2\leq1$.
+
+**Conclusion.** The optimal direction is $d^\star=-UV^\top$ and the dual norm is the nuclear norm $\sum_i\sigma_i$. When $G$ is rank-deficient, $\Delta W$ can get any extra component in directions orthogonal to the columns of both $U$ and $V$ (as long as its spectral norm stays at most one) without changing the inner product, so the optimum is not unique.
 
 </details>
 
@@ -550,6 +797,36 @@ $$
 This is Adam without weight decay ([Kingma and Ba, Algorithm 1](https://arxiv.org/abs/1412.6980)). The interpretation is exact when $D_t$ is held fixed within a step; it does not mean $D_t$ is the Hessian, and the ruler itself keeps changing during training.
 
 There is also a link to $L_\infty$. At the first step $\widehat m_1=g_1$ and $\widehat v_1=g_1^{\odot2}$, so $\Delta_{1,i}=-\eta_1g_{1,i}/(\lvert g_{1,i}\rvert+\varepsilon)\approx-\eta_1\operatorname{sign}(g_{1,i})$, close to the $L_\infty$ direction. After that, numerator and denominator both summarize history, and the update is no longer a simple sign.
+
+<details class="proof"><summary>Derivation: bias correction, and why the first step is close to a sign</summary>
+
+**Unroll $m_t$.** Starting from $m_0=0$ and substituting the recursion repeatedly,
+
+$$
+\begin{aligned}
+m_t&=(1-\beta_1)g_t+\beta_1m_{t-1}\\
+&=(1-\beta_1)g_t+\beta_1(1-\beta_1)g_{t-1}+\beta_1^2m_{t-2}\\
+&=\cdots=(1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}g_k .
+\end{aligned}
+$$
+
+The weights sum to a geometric series:
+
+$$
+(1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}=(1-\beta_1)\sum_{j=0}^{t-1}\beta_1^{\,j}=(1-\beta_1)\cdot\frac{1-\beta_1^t}{1-\beta_1}=1-\beta_1^t .
+$$
+
+So even if every gradient equals the same $g$, $m_t=(1-\beta_1^t)\,g$, which is smaller than $g$, most of all for small $t$ (at $t=1$ it is only $(1-\beta_1)g$). Dividing by $1-\beta_1^t$ restores the weights to sum to 1; that is $\widehat m_t$. The same argument applies to $v_t$, whose weights sum to $1-\beta_2^t$.
+
+**First step.** At $t=1$, $m_1=(1-\beta_1)g_1$ and $\widehat m_1=m_1/(1-\beta_1)=g_1$; $v_1=(1-\beta_2)g_1^{\odot2}$ and $\widehat v_1=g_1^{\odot2}$, so $\sqrt{\widehat v_{1,i}}=\lvert g_{1,i}\rvert$. Substituting into the update,
+
+$$
+\Delta_{1,i}=-\eta_1\,\frac{g_{1,i}}{\lvert g_{1,i}\rvert+\varepsilon}.
+$$
+
+When $\lvert g_{1,i}\rvert\gg\varepsilon$ the fraction is close to $g_{1,i}/\lvert g_{1,i}\rvert=\operatorname{sign}(g_{1,i})$.
+
+</details>
 
 #### Muon: spectral ruler + hard budget
 
