@@ -1,5 +1,6 @@
 ---
 tocDepth: 3
+widgets: timestep
 title: "改采样，还是改权重"
 description: "训练扩散和 flow 模型时，想让模型多学某些噪声水平，可以多抽它们，也可以给它们的 loss 乘更大的权重。两种办法平均下来一样，但用权重时梯度更抖。本文解释为什么，用一个能精确计算的小实验验证，并查看 SD3、FLUX、Wan、HunyuanVideo、Open-Sora、JiT、BAGEL 等模型的训练代码实际怎么做。"
 ---
@@ -214,10 +215,14 @@ shift $s$ 在 logit 坐标下就是平移 $\ln s$：logit-normal$(m,\,\text{std}
 
 FLUX.1 Kontext 技术报告的附录 A.2 也写了这一点。FLUX 的"动态 shift"就是 $s=e^\mu$。
 
+<div class="tw-mount" data-widget="shift">
+
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-shift-mobile.svg" /><img src="/figures/tw-shift.svg" alt="左图：logit-normal(0,1) 在噪声水平 σ 上的密度，以及 shift 3 和 shift 8 之后的密度，后两者依次向纯噪声一端集中。右图：同样三个分布画在 logit σ 轴上，是三条形状相同、只是平移了 ln 3 和 ln 8 的高斯曲线。" width="1200" height="403" loading="lazy" /></picture>
 <figcaption>在 σ 轴上看，shift 把分布推向噪声端；在 logit 轴上看，它只是把正态分布平移 ln s。</figcaption>
 </figure>
+
+</div>
 
 ### 4.2 分辨率和帧数：三种写法，效果一样
 
@@ -277,6 +282,8 @@ $$
 
 ESS（effective sample size，有效样本比例）来自重要性采样，是一个 0 到 1 之间的数，衡量权重有多均匀。权重全都一样时 ESS = 1；权重越不均匀，ESS 越小，梯度越抖。举几个例子：均匀抽样、再用 logit-normal(0, 1) 的密度作权重，ESS 是 0.78。目标分布越集中，ESS 越小：SD3 加 shift 3 时是 0.56，SenseNova 在 $L=1024$ 时对应的分布只有 0.23。
 
+<div class="tw-mount" data-widget="ess"></div>
+
 <div class="key" id="r5">
 
 用权重实现一个分布（B），单个样本梯度的二阶矩大约是用采样实现（A）的 $1/\text{ESS}$ 倍，其中 $\text{ESS}=(\mathbb E_pw)^2/\mathbb E_p[w^2]\le1$，权重越不均匀越小。这在各噪声水平梯度大小 $r(\sigma)$ 差不多时成立。
@@ -327,12 +334,16 @@ loss = loss * pipe.scheduler.training_weight(timestep)
 
 在 shift 5 的网格上均匀抽下标，等于先抽 $u\sim U(0,1)$，再令 $\sigma=5u/(1+4u)$。反过来解出 $u=\sigma/(5-4\sigma)$，$du/d\sigma=5/(5-4\sigma)^2$，所以抽到的 $\sigma$ 的密度是 $p(\sigma)\propto 5/(5-4\sigma)^2$，纯噪声那头被抽到的频率是干净那头的 25 倍。而钟形权重在 $\sigma=1$ 处是 0。也就是说，采样拼命往纯噪声那头抽，权重又把那头的 loss 乘得接近 0。结果见下图。
 
+<div class="tw-mount" data-widget="diffsynth">
+
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="左图：DiffSynth 训练 Wan 时的采样密度从 σ=0 的 0.2 单调上升到 σ=1 的 5，钟形 loss 权重在 σ=0.5 处最大、两端为 0，两者乘积的峰在 σ 约 0.77。右图：按 σ 分成 10 个区间，最后一个区间 [0.9, 1.0) 拿到 36% 的样本，但只占 10% 的有效权重；权重的 ESS/N 为 0.69。" width="1200" height="403" loading="lazy" /></picture>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="左图：DiffSynth 训练 Wan 时的采样密度从 σ=0 的 0.2 单调上升到 σ=1 的 5，钟形 loss 权重在 σ=0.5 处最大、两端为 0，两者乘积的峰在 σ 约 0.8。右图：按 σ 分成 10 个区间，最后一个区间 [0.9, 1.0) 拿到 36% 的样本，但只占 10% 的有效权重；权重的 ESS/N 为 0.69。" width="1200" height="403" loading="lazy" /></picture>
 <figcaption>DiffSynth 训练 Wan 时，采样把 batch 推向纯噪声端，权重又把那一端的梯度压回去。</figcaption>
 </figure>
 
-$\sigma\in[0.9,1.0)$ 这一段拿到了 36% 的样本，却只占 10% 的权重。按上一节的公式，这组权重的 ESS 是 0.69，约 31% 的 batch 等于白算。其实同样的效果（乘积 $p\cdot w$，峰值在 $\sigma\approx0.77$）可以直接按这个分布抽样得到，一个样本都不浪费。
+</div>
+
+$\sigma\in[0.9,1.0)$ 这一段拿到了 36% 的样本，却只占 10% 的权重。按上一节的公式，这组权重的 ESS 是 0.69，约 31% 的 batch 等于白算。其实同样的效果（乘积 $p\cdot w$，峰值在 $\sigma\approx0.8$）可以直接按这个分布抽样得到，一个样本都不浪费。
 
 ### 5.3 用 Adam 时会怎样
 

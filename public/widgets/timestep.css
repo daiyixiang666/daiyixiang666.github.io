@@ -1,0 +1,31 @@
+/* Interactive widgets for the timestep-weighting article. Light theme to match article.css. */
+.prose figure.tw{margin:34px 0 36px;font:13px/1.6 var(--sans);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:16px 18px 14px;background:#fff;text-align:left}
+.tw *{box-sizing:border-box}
+.tw-controls{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;margin-bottom:12px}
+.tw-slider{display:flex;align-items:center;gap:10px;flex:1 1 240px;min-width:0}
+.tw-label{white-space:nowrap;color:#454b56}
+.tw-slider input{flex:1;min-width:70px;accent-color:var(--blue);margin:0}
+.tw-slider output{font-variant-numeric:tabular-nums;min-width:3em;text-align:right;font-weight:600;color:var(--ink)}
+.tw-seg{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex-basis:100%}
+.tw-seg .tw-label{margin-right:4px}
+.tw-seg button,.tw-btn{font:inherit;font-size:12.5px;line-height:1.5;border:1px solid var(--line);background:#fff;color:#454b56;border-radius:999px;padding:3px 11px;cursor:pointer}
+.tw-seg button:hover,.tw-btn:hover{border-color:#b9bec7}
+.tw-seg button[aria-pressed="true"]{border-color:var(--blue);color:var(--blue);background:#f2f4fc;font-weight:600}
+.tw button:focus-visible,.tw input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.tw-panels{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.tw-panel{min-width:0}
+.tw-ptitle{font-weight:600;font-size:12.5px;margin:4px 0 2px;color:var(--ink)}
+.tw-plot{display:block;max-width:100%;height:auto;overflow:visible}
+.tw-tick{font:11px var(--sans);fill:var(--muted)}
+.tw-axis{font:12px var(--sans);fill:var(--muted)}
+.tw-lab{font:12px var(--sans);fill:#454b56}
+.tw-legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;color:var(--muted);margin-top:8px}
+.tw-legend span{white-space:nowrap}
+.tw-legend i{display:inline-block;width:18px;height:0;border-top:2.5px solid;vertical-align:middle;margin-right:6px}
+.tw-legend i.dash{border-top-style:dashed}
+.tw-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 18px;font-size:12.5px;line-height:1.5;border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.tw-stat{display:flex;flex-direction:column}
+.tw-k{color:var(--muted)}
+.tw-v{font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
+.prose figure.tw figcaption{margin-top:12px;max-width:none}
+@media(max-width:560px){.tw-panels{grid-template-columns:1fr;gap:6px}.prose figure.tw{padding:14px 12px 12px}.tw-slider{flex-basis:100%}}

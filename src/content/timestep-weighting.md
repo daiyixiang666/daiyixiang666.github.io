@@ -1,5 +1,6 @@
 ---
 tocDepth: 3
+widgets: timestep
 title: "Reweight the Sampler, or the Loss?"
 description: "When training diffusion and flow models, there are two ways to make the model learn more at some noise levels: draw them more often, or multiply their loss by a larger weight. On average the two give the same thing, but the weighted version has a noisier gradient. This post explains why, checks it with a small experiment that can be computed exactly, and looks at what the training code of SD3, FLUX, Wan, HunyuanVideo, Open-Sora, JiT, BAGEL and others actually does."
 ---
@@ -214,10 +215,14 @@ In logit coordinates, shift $s$ is a translation by $\ln s$: logit-normal$(m,\,\
 
 Appendix A.2 of the FLUX.1 Kontext report says this too. FLUX's "dynamic shift" is just $s=e^\mu$.
 
+<div class="tw-mount" data-widget="shift">
+
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-shift-mobile.svg" /><img src="/figures/tw-shift.svg" alt="Left: the density of logit-normal(0,1) over the noise level σ, and its densities after shift 3 and shift 8, which pile up progressively toward the pure-noise end. Right: the same three distributions on a logit σ axis are three Gaussians of identical shape, translated by ln 3 and ln 8." width="1200" height="403" loading="lazy" /></picture>
 <figcaption>On the σ axis a shift pushes the distribution toward noise; on the logit axis it just translates the normal distribution by ln s.</figcaption>
 </figure>
+
+</div>
 
 ### 4.2 Resolution and frame count: three ways to write the same thing
 
@@ -277,6 +282,8 @@ $$
 
 ESS (effective sample size) comes from importance sampling. It is a number between 0 and 1 that measures how even the weights are. If all weights are equal, ESS = 1; the more uneven they are, the smaller the ESS and the noisier the gradient. Some examples: sampling uniformly and weighting by the logit-normal(0, 1) density gives an ESS of 0.78. The more concentrated the target distribution, the smaller the ESS: 0.56 for SD3 with shift 3, and only 0.23 for SenseNova's distribution at $L=1024$.
 
+<div class="tw-mount" data-widget="ess"></div>
+
 <div class="key" id="r5">
 
 Implementing a distribution with weights (B) makes the per-sample gradient's second moment about $1/\text{ESS}$ times that of implementing it with sampling (A), where $\text{ESS}=(\mathbb E_pw)^2/\mathbb E_p[w^2]\le1$ gets smaller the more uneven the weights. This holds when the gradient size $r(\sigma)$ is about the same at every noise level.
@@ -327,12 +334,16 @@ loss = loss * pipe.scheduler.training_weight(timestep)
 
 Drawing indices uniformly on a shift-5 grid is the same as drawing $u\sim U(0,1)$ and setting $\sigma=5u/(1+4u)$. Solving back gives $u=\sigma/(5-4\sigma)$ and $du/d\sigma=5/(5-4\sigma)^2$, so the density of the drawn $\sigma$ is $p(\sigma)\propto 5/(5-4\sigma)^2$: the pure-noise end is drawn 25 times as often as the clean end. But the bell weight is 0 at $\sigma=1$. So the sampling keeps drawing toward pure noise, and the weight multiplies the loss there by nearly 0. The figure shows the result.
 
+<div class="tw-mount" data-widget="diffsynth">
+
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="Left: when DiffSynth trains Wan, the sampling density rises monotonically from 0.2 at σ=0 to 5 at σ=1; the bell-shaped loss weight peaks at σ=0.5 and is zero at both ends; their product peaks around σ=0.77. Right: split into 10 bins in σ, the last bin [0.9, 1.0) gets 36% of the samples but only 10% of the effective weight; the ESS/N of the weights is 0.69." width="1200" height="403" loading="lazy" /></picture>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="Left: when DiffSynth trains Wan, the sampling density rises monotonically from 0.2 at σ=0 to 5 at σ=1; the bell-shaped loss weight peaks at σ=0.5 and is zero at both ends; their product peaks around σ=0.8. Right: split into 10 bins in σ, the last bin [0.9, 1.0) gets 36% of the samples but only 10% of the effective weight; the ESS/N of the weights is 0.69." width="1200" height="403" loading="lazy" /></picture>
 <figcaption>When DiffSynth trains Wan, sampling pushes the batch toward pure noise and the weight pushes that end's gradient back down.</figcaption>
 </figure>
 
-The range $\sigma\in[0.9,1.0)$ gets 36% of the samples but only 10% of the weight. By the formula in the previous section, the ESS of these weights is 0.69, so about 31% of each batch is wasted. The same effect (the product $p\cdot w$, peaking at $\sigma\approx0.77$) could be had by drawing from that distribution directly, without wasting a single sample.
+</div>
+
+The range $\sigma\in[0.9,1.0)$ gets 36% of the samples but only 10% of the weight. By the formula in the previous section, the ESS of these weights is 0.69, so about 31% of each batch is wasted. The same effect (the product $p\cdot w$, peaking at $\sigma\approx0.8$) could be had by drawing from that distribution directly, without wasting a single sample.
 
 ### 5.3 What happens under Adam
 
