@@ -95,7 +95,7 @@ v_pred = (x_pred - z) / (1 - t).clamp_min(self.t_eps)   # JiT 里 1 - t 就是 �
 loss = (v - v_pred) ** 2
 ```
 
-按上面的换算，这相当于给 x-MSE 乘了 $1/\sigma^2$。`t_eps=0.05` 把放大倍数截断在 400 以内。SenseNova-U1/U1.5 的生成损失几乎逐行沿用了这个写法。这个权重有明确的理由：$\sigma\to0$ 时 $x_\sigma\approx x$，x 误差天然趋于零，不放大的话，模型学不到最后一点细节。
+按上面的换算，这相当于给 x-MSE 乘了 $1/\sigma^2$，σ 越小放大越多，σ→0 时会趋于无穷。代码用 `clamp_min(t_eps)` 把分母截在 0.05 以上，所以放大倍数最多是 $1/0.05^2=400$。SenseNova-U1/U1.5 的生成损失几乎逐行沿用了这个写法。这个权重有明确的理由：$\sigma\to0$ 时 $x_\sigma\approx x$，x 误差天然趋于零，不放大的话，模型学不到最后一点细节。
 
 **v 预测，x 空间算 loss。** diffusers 的 SD3 训练脚本默认 `precondition_outputs=1`：把网络输出的 $\hat v$ 换成 $x_\sigma-\sigma\hat v$，再和 $x$ 比较。按上面的换算，这等于给 v-MSE 乘了 $\sigma^2$。这个权重没有写在任何 `weighting` 变量里，但默认就开着。
 

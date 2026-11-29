@@ -95,7 +95,7 @@ v_pred = (x_pred - z) / (1 - t).clamp_min(self.t_eps)   # in JiT, 1 - t is σ
 loss = (v - v_pred) ** 2
 ```
 
-By the conversion above, this multiplies the x-MSE by $1/\sigma^2$. `t_eps=0.05` caps the amplification at 400. The generation loss of SenseNova-U1/U1.5 copies this almost line for line. The weight has a clear reason: as $\sigma\to0$, $x_\sigma\approx x$ and the x error goes to zero on its own; without amplification the model would not learn the last bit of detail.
+By the conversion above, this multiplies the x-MSE by $1/\sigma^2$: the smaller σ, the larger the amplification, and it goes to infinity as σ→0. The code uses `clamp_min(t_eps)` to keep the denominator at 0.05 or above, so the amplification is at most $1/0.05^2=400$. The generation loss of SenseNova-U1/U1.5 copies this almost line for line. The weight has a clear reason: as $\sigma\to0$, $x_\sigma\approx x$ and the x error goes to zero on its own; without amplification the model would not learn the last bit of detail.
 
 **v-prediction, loss in x space.** The diffusers SD3 training script defaults to `precondition_outputs=1`: it turns the network's $\hat v$ into $x_\sigma-\sigma\hat v$ and compares with $x$. By the conversion above, that multiplies the v-MSE by $\sigma^2$. This weight is not in any `weighting` variable, but it is on by default.
 
