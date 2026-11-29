@@ -11,11 +11,21 @@ Every step of a diffusion or flow training loop does two things: draw a noise le
 
 Both appear all the time in code. SD3 draws timesteps from a logit-normal distribution. EDM multiplies each noise level by a $\lambda(\sigma)$. DiffSynth-Studio uses both at once when training Wan. CogVideoX's code has a line `weights = 1 / (1 - alphas_cumprod)`, which in fact changes nothing (Section 2 explains why).
 
-If the two are equivalent in expectation, why would they differ at all? Which designs are derived and which are tuned? This post's answer:
+If the two are equivalent in expectation, why would they differ at all? Which designs are derived and which are tuned?
 
-1. Both optimize the same objective. They differ only in the **second moment of the gradient estimate**. Implementing a distribution through weights is roughly the same as shrinking the batch to its effective sample size (ESS).
-2. The job of the weight is to **align gradient magnitudes across noise levels**, and most of it can be derived from formulas. The job of the sampling distribution is to **allocate compute**, and that is mostly empirical.
-3. Any emphasis you can implement through sampling should not be implemented through weights.
+The main results are in numbered boxes. Derivations are collapsed by default; click to expand.
+
+<div class="note">
+
+**Summary**
+
+1. Both forms optimize the same objective, which depends only on the product $p\cdot w$ ([Result 1](#r1)).
+2. Computing the MSE in a different space is the same as multiplying by a $\sigma$-dependent weight, so convert to one common space before reading a weight in code ([Result 2](#r2)).
+3. The job of the weight is to align gradient magnitudes across noise levels, and most of it can be derived; the job of the sampling distribution is to allocate compute, and that is mostly empirical ([Result 3](#r3)). A shift is a translation of the logit mean ([Result 4](#r4)).
+4. The two differ only in the second moment of the gradient estimate: implementing a distribution through weights makes the gradient noise about $1/\text{ESS}$ times that of sampling ([Result 5](#r5)), and under Adam the effective step shrinks accordingly ([Result 6](#r6)).
+5. In the toy experiment, loss reweighting is exactly equivalent to shrinking the batch to an ESS fraction, and tuning the learning rate does not recover the gap ([Result 7](#r7)). So any emphasis you can implement through sampling should not be implemented through weights.
+
+</div>
 
 Section 6 checks these claims on a convex toy problem where the optimum and the objective value are exactly computable. Appendix A lists what 30+ open-source training codebases actually do, each with a link to a pinned commit.
 
@@ -39,10 +49,16 @@ $$
 where $p$ is the sampling distribution, $w$ is the loss weight, and $y$ is the regression target. Define $Z=\mathbb E_p[w]$ and $q(\sigma)=p(\sigma)w(\sigma)/Z$. Then
 
 $$
-\mathcal L(\theta)=Z\cdot\mathbb E_{\sigma\sim q}\big[\ell_\theta(\sigma)\big].
+\mathcal L(\theta)=\int p(\sigma)w(\sigma)\,\ell_\theta(\sigma)\,d\sigma=Z\int q(\sigma)\,\ell_\theta(\sigma)\,d\sigma=Z\cdot\mathbb E_{\sigma\sim q}\big[\ell_\theta(\sigma)\big].
 $$
 
-**The objective depends only on the product $p\cdot w$.** "Sample from $p$ and multiply by $w$" and "sample from $q$ with no weight" optimize the same function, and their expected gradients differ only by the constant $Z$. So they share the optimum and the expected update direction. $Z$ acts as a global learning rate, and under Adam even that scaling nearly cancels.
+<div class="key" id="r1">
+
+The objective depends only on the product $p\cdot w$. "Sample from $p$ and multiply by $w$" and "sample from $q\propto p\,w$ with no weight" optimize the same function, and their expected gradients differ only by the constant $Z$, so they share the optimum and the expected update direction.
+
+</div>
+
+$Z$ acts as a global learning rate, and under Adam even that scaling nearly cancels.
 
 This equivalence is old news. VDM (Kingma et al., 2021) showed that the continuous-time variational bound depends only on the two endpoints of the SNR, not on the noise schedule in between; the schedule only affects the variance of the Monte Carlo estimate. Kingma & Gao (2023) wrote the common diffusion objectives as weighted integrals over log-SNR and pointed out that the noise schedule plays the role of an importance-sampling distribution. Equation (18) of the SD3 paper says it plainly: sampling from $\pi(t)$ is the same as sampling uniformly and multiplying by a weight determined by $\pi$.
 
@@ -63,7 +79,13 @@ $$
 \|\hat\epsilon-\epsilon\|^2=(1-\sigma)^2\,\|\hat v-v\|^2 .
 $$
 
-**Computing the MSE in a different space is the same as multiplying by a $\sigma$-dependent weight.** All three examples below come from real code.
+<details class="derive"><summary>Derivation</summary>
+
+From $x_\sigma=(1-\sigma)x+\sigma\epsilon$ and $v=\epsilon-x$, substituting $\epsilon=x+v$ into the first gives $x_\sigma=x+\sigma v$, so $x=x_\sigma-\sigma v$; then $\epsilon=x+v$ gives $\epsilon=x_\sigma+(1-\sigma)v$. The predictions $\hat x$ and $\hat\epsilon$ come from $\hat v$ by the same formulas. Subtracting, $\hat x-x=-\sigma(\hat v-v)$ and $\hat\epsilon-\epsilon=(1-\sigma)(\hat v-v)$; squaring gives the result.
+
+</details>
+
+All three examples below come from real code.
 
 **x-prediction, loss in v space.** JiT (Li & He, 2025) has the network output $\hat x$ directly, then converts it to $\hat v=(\hat x-x_\sigma)/\sigma$ and compares with $v$:
 
@@ -84,9 +106,25 @@ weights = 1 / (1 - alphas_cumprod[timesteps])
 loss = torch.mean((weights * (latent_pred - latent) ** 2).reshape(batch_size, -1), dim=1)
 ```
 
-On the VP path, $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$, so $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$. After multiplying by $1/(1-\bar\alpha)$, it is **exactly the unweighted v-MSE**. NVIDIA Cosmos-Predict2's $(1+\sigma)^2/\sigma^2$ is the same story: applied to the $\hat x_0$ error, it cancels the conversion factor exactly.
+On the VP path, $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$, so $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$. After multiplying by $1/(1-\bar\alpha)$, it is exactly the unweighted v-MSE. NVIDIA Cosmos-Predict2's $(1+\sigma)^2/\sigma^2$ is the same story: applied to the $\hat x_0$ error, it cancels the conversion factor exactly.
 
-Takeaway: **before reading the weight in a piece of code, convert the loss to one common space** (the v error, say), and only then ask what weight it applies. Otherwise it is easy to mistake a parameterization change for a design choice, or to miss a real weight hiding in the parameterization.
+<details class="derive"><summary>Derivation: the conversion on the VP path</summary>
+
+The VP path is $x_t=\sqrt{\bar\alpha}\,x_0+\sqrt{1-\bar\alpha}\,\epsilon$, and the v-prediction target is $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x_0$. Check directly that
+
+$$
+\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,v=\bar\alpha\,x_0+(1-\bar\alpha)\,x_0=x_0 ,
+$$
+
+so $\hat x_0=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v$, and subtracting gives $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$.
+
+</details>
+
+<div class="key" id="r2">
+
+Computing the MSE in a different space is the same as multiplying by a $\sigma$-dependent weight: the x error is the v error times $\sigma^2$, and the ε error is the v error times $(1-\sigma)^2$. Before reading the weight in a piece of code, convert the loss to one common space (the v error, say). Otherwise it is easy to mistake a parameterization change for a design choice, or to miss a real weight hiding in the parameterization.
+
+</div>
 
 ## 3. What weights are for: aligning magnitudes
 
@@ -102,7 +140,13 @@ So $\lambda\cdot c_\text{out}^2=1$, and the effective weight on the raw network 
 
 EDM2 (Karras et al., 2024) pointed out that this balance holds only at initialization. Once training starts, gradient magnitudes at different noise levels drift in uncontrolled ways. Its fix is to learn an uncertainty $u(\sigma)$ for each $\sigma$, turning the loss into $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$. At the optimum $e^{u}$ equals the mean weighted loss at that noise level, which normalizes each noise level's loss. EDM2 also lowered Adam's $\beta_2$ from 0.999 to 0.99 so Adam adapts faster to changes in gradient magnitude. Section 5 comes back to this.
 
-In rectified flow, the v-loss does this by itself:
+<details class="derive"><summary>Derivation: why e^u equals the mean loss</summary>
+
+Write $L(\sigma)=\mathbb E[\lambda(\sigma)\,\ell]$. Differentiating in $u$ gives $-L\,e^{-u}+1=0$, so the optimal $e^{u}=L$. The gradient with respect to the network parameters is then $\nabla_\theta L/e^{u}=\nabla_\theta L/L$: each noise level's loss is divided by its own current size.
+
+</details>
+
+In rectified flow, the v-loss does this by itself. Since $v=\epsilon-x$ with $\epsilon$ independent of $x$,
 
 $$
 \operatorname{Var}(v)=\operatorname{Var}(\epsilon)+\operatorname{Var}(x),
@@ -110,7 +154,11 @@ $$
 
 which does not depend on $\sigma$, so the regression target has the same scale at every noise level. That is why almost every flow-matching codebase in Appendix A sets $w=1$: the target scale is already aligned and there is no need for another weight. The $1/\sigma^2$ in JiT and SenseNova fits this view too: it converts the x-prediction error back into the constant-scale v space.
 
-**Most of this layer can be derived**: what the weight should be follows from the parameterization and the scale of the target.
+<div class="key" id="r3">
+
+The job of the loss weight is to make gradient magnitudes comparable across noise levels (preconditioning). What it should be follows from the parameterization and the scale of the regression target, and most of it can be derived. The rectified-flow v target already has a scale independent of $\sigma$, so $w=1$ is the usual choice.
+
+</div>
 
 ## 4. What sampling is for: allocating compute
 
@@ -136,7 +184,25 @@ $$
 \operatorname{logit}\big(\operatorname{shift}_s(\sigma)\big)=\operatorname{logit}\sigma+\ln s .
 $$
 
-So logit-normal$(m,\,\text{std})$ after shift $s$ is logit-normal$(m+\ln s,\,\text{std})$. **The shift and the logit mean are the same knob.** Appendix A.2 of the FLUX.1 Kontext report says so too. FLUX's dynamic shift, written as $e^\mu/(e^\mu+1/\sigma-1)$, is just $s=e^\mu$.
+<details class="derive"><summary>Derivation</summary>
+
+$1-\operatorname{shift}_s(\sigma)=\dfrac{1+(s-1)\sigma-s\sigma}{1+(s-1)\sigma}=\dfrac{1-\sigma}{1+(s-1)\sigma}$, so
+
+$$
+\frac{\operatorname{shift}_s(\sigma)}{1-\operatorname{shift}_s(\sigma)}=\frac{s\,\sigma}{1-\sigma},
+$$
+
+and taking logs gives the result. FLUX's form $e^\mu/(e^\mu+1/\sigma-1)$, with numerator and denominator multiplied by $\sigma$, becomes $e^\mu\sigma/(1+(e^\mu-1)\sigma)$: the shift with $s=e^\mu$.
+
+</details>
+
+<div class="key" id="r4">
+
+A shift $s$ is a translation by $\ln s$ in logit space: logit-normal$(m,\,\text{std})$ after shift $s$ is logit-normal$(m+\ln s,\,\text{std})$. The shift and the logit mean are the same knob.
+
+</div>
+
+Appendix A.2 of the FLUX.1 Kontext report says so too. FLUX's dynamic shift is just $s=e^\mu$.
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-shift-mobile.svg" /><img src="/figures/tw-shift.svg" alt="Left: the density of logit-normal(0,1) over the noise level σ, and its densities after shift 3 and shift 8, which pile up progressively toward the pure-noise end. Right: the same three distributions on a logit σ axis are three Gaussians of identical shape, translated by ln 3 and ln 8." width="1200" height="403" loading="lazy" /></picture>
@@ -145,10 +211,24 @@ So logit-normal$(m,\,\text{std})$ after shift $s$ is logit-normal$(m+\ln s,\,\te
 
 ### 4.2 Resolution and frame count: three forms, one knob
 
-At higher resolution neighboring pixels are more redundant, so the image is "more visible" at the same $\sigma$ and needs more noise. SD3 uses a constant-image argument to derive that going from $n$ to $m$ pixels calls for a shift of $\sqrt{m/n}$. From 256² to 1024² the theoretical value is 4; the paper uses 3. The code in Appendix A writes the same idea in three forms:
+At higher resolution neighboring pixels are more redundant, so the image is "more visible" at the same $\sigma$ and needs more noise. SD3 uses a constant-image argument to derive that going from $n$ to $m$ pixels calls for a shift of $\sqrt{m/n}$. From 256² to 1024² the theoretical value is 4; the paper uses 3.
+
+<details class="derive"><summary>Derivation: the constant-image argument</summary>
+
+Suppose every pixel equals the same value $c$. Each pixel is observed as $z_i=(1-\sigma)c+\sigma\epsilon_i$; averaging $n$ pixels to estimate $c$ leaves an error with standard deviation $\dfrac{\sigma}{(1-\sigma)\sqrt n}$. Keeping the uncertainty the same with $m$ pixels requires
+
+$$
+\frac{\sigma_m}{1-\sigma_m}=\sqrt{\frac mn}\cdot\frac{\sigma_n}{1-\sigma_n},
+$$
+
+a logit translation of $\ln\sqrt{m/n}$. By Result 4 this is exactly a shift with $s=\sqrt{m/n}$.
+
+</details>
+
+The code in Appendix A writes the same idea in three forms:
 
 - **A direct shift**: SD3/SD3.5 use a static 3. FLUX inference interpolates $\mu$ linearly in token count (0.5 at 256 tokens, 1.15 at 4096 tokens, so $s$ goes from 1.65 to 3.16). Open-Sora 2.0 trains with $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$, which also counts frames. LTX-2 sets the logit mean from the total token count.
-- **Scaling the noise**: JiT and SenseNova do not shift. They multiply the noise by a factor $c$, which divides the SNR by $c^2$ and is equivalent to moving the logit mean by $\ln c$. SenseNova's released launch scripts use $c=\sqrt{L/64}$, where $L$ is the number of image tokens. Its base sampling distribution follows JiT: logit-normal(−0.8, 0.8) in JiT's direction ($t=1$ clean). At $L=4096$, $c=8$, which moves the logit mean another $\ln 8\approx2.08$ toward noise, to −2.88; the median clean fraction drawn is only about 0.05. The difference is that the magnitude of the network input changes too, so SenseNova adds a noise-scale embedding that tells the network the current $c$.
+- **Scaling the noise**: JiT and SenseNova do not shift. They multiply the noise by a factor $c$, giving $(1-\sigma)x+c\,\sigma\epsilon$. The ratio of signal to noise amplitude goes from $(1-\sigma)/\sigma$ to $(1-\sigma)/(c\sigma)$, so the SNR is divided by $c^2$ and $\sigma/(1-\sigma)$ is multiplied by $c$: the logit mean moves by $\ln c$. SenseNova's released launch scripts use $c=\sqrt{L/64}$, where $L$ is the number of image tokens. Its base sampling distribution follows JiT: logit-normal(−0.8, 0.8) in JiT's direction ($t=1$ clean). At $L=4096$, $c=8$, which moves the logit mean another $\ln 8\approx2.08$ toward noise, to −2.88; the median clean fraction drawn is only about 0.05. The difference is that the magnitude of the network input changes too, so SenseNova adds a noise-scale embedding that tells the network the current $c$.
 - **Scaling $\sigma$**: for video, Cosmos-Predict2 multiplies EDM's $\sigma$ by $\sqrt{24}$, which is about a shift of 4.9.
 
 The Wan 2.2 MoE is the extreme version of this idea: a high-noise expert and a low-noise expert split the $\sigma$ axis with one cut, and each trains only on its own side, which amounts to two truncated sampling distributions.
@@ -161,7 +241,7 @@ Back to the question left open in Section 1. The expected gradients are the same
 
 ### 5.1 The variance of the two estimators
 
-Let $g_\theta(\sigma)$ be one sample's gradient (it also depends on the random $x$ and $\epsilon$), and let $r(\sigma)^2=\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2$. The per-sample second moments of the two forms are
+Let $g_\theta(\sigma)$ be one sample's unweighted gradient (it also depends on the random $x$ and $\epsilon$), and let $r(\sigma)^2=\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2$, the mean squared gradient size at noise level $\sigma$. The per-sample second moments of the two forms are
 
 $$
 \begin{aligned}
@@ -169,6 +249,12 @@ $$
 \text{B: sample from } p \text{, multiply by } w\quad &M_B=\mathbb E_p[w^2\,r^2].
 \end{aligned}
 $$
+
+<details class="derive"><summary>Derivation</summary>
+
+A's per-sample estimator is $Z\,g_\theta(\sigma)$ with $\sigma\sim q$, so $M_A=Z^2\,\mathbb E_q[r^2]=Z^2\int\frac{p\,w}{Z}r^2=Z\,\mathbb E_p[w\,r^2]$. B's estimator is $w(\sigma)\,g_\theta(\sigma)$ with $\sigma\sim p$, so $M_B=\mathbb E_p[w^2r^2]$. Both have expectation $\mathbb E_p[w\,\nabla\ell]$.
+
+</details>
 
 Near the optimum the mean gradient is zero, so the second moment is the variance, which sets the noise floor of SGD.
 
@@ -179,7 +265,13 @@ $$
 \text{ESS}=\frac{(\mathbb E_p w)^2}{\mathbb E_p[w^2]}\le1 .
 $$
 
-ESS is the effective sample fraction from importance sampling. **The more uneven the weights, the smaller the ESS, and the noisier the gradient at the same batch size.** Sampling uniformly and weighting by the logit-normal(0, 1) density gives an ESS of 0.78. Sharper targets give smaller ESS: 0.56 for SD3 with shift 3, and only 0.23 for SenseNova's equivalent distribution at $L=1024$.
+ESS is the effective sample fraction from importance sampling. The more uneven the weights, the smaller the ESS, and the noisier the gradient at the same batch size. Sampling uniformly and weighting by the logit-normal(0, 1) density gives an ESS of 0.78. Sharper targets give smaller ESS: 0.56 for SD3 with shift 3, and only 0.23 for SenseNova's equivalent distribution at $L=1024$.
+
+<div class="key" id="r5">
+
+Implementing a distribution through weights (B) gives a per-sample gradient second moment about $1/\text{ESS}$ times that of implementing it through sampling (A), where $\text{ESS}=(\mathbb E_pw)^2/\mathbb E_p[w^2]\le1$. This holds when the gradient size $r(\sigma)$ is similar across noise levels.
+
+</div>
 
 But moving all the weight into the sampler is not optimal either. Among all unbiased sampling distributions $\tilde q$, the one with the smallest second moment is
 
@@ -187,7 +279,19 @@ $$
 \tilde q^{\,*}(\sigma)\ \propto\ p(\sigma)\,w(\sigma)\,r(\sigma),\qquad M^*=\big(\mathbb E_p[w\,r]\big)^2 .
 $$
 
-By Cauchy–Schwarz, $M^*\le M_A$ and $M^*\le M_B$. The optimal distribution also multiplies by each noise level's gradient size $r(\sigma)$, which loss-weight design usually ignores. A is optimal only when $r$ is roughly constant.
+<details class="derive"><summary>Derivation</summary>
+
+Sampling from $\tilde q$ and multiplying by $p\,w/\tilde q$ is unbiased, with second moment
+
+$$
+M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
+$$
+
+By Cauchy–Schwarz, $\big(\int p\,w\,r\big)^2=\big(\int\frac{p\,w\,r}{\sqrt{\tilde q}}\sqrt{\tilde q}\big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\cdot\int\tilde q=M(\tilde q)$, with equality when $\tilde q\propto p\,w\,r$. A and B are special cases of this estimator ($\tilde q=q$ and $\tilde q=p$), so $M^*\le M_A$ and $M^*\le M_B$.
+
+</details>
+
+The optimal distribution also multiplies by each noise level's gradient size $r(\sigma)$, which loss-weight design usually ignores. A is optimal only when $r$ is roughly constant.
 
 The historical evidence all points the same way:
 
@@ -211,7 +315,7 @@ timestep_id = torch.randint(min_timestep_boundary, max_timestep_boundary, (1,))
 loss = loss * pipe.scheduler.training_weight(timestep)
 ```
 
-Drawing indices uniformly on a shift-5 grid gives the sampling density $p(\sigma)\propto 5/(5-4\sigma)^2$, 25 times higher at the pure-noise end than at the clean end. The bell weight, however, is zero at $\sigma=1$. The figure shows what the combination does.
+Drawing indices uniformly on a shift-5 grid means $u\sim U(0,1)$ and $\sigma=5u/(1+4u)$. Inverting, $u=\sigma/(5-4\sigma)$ and $du/d\sigma=5/(5-4\sigma)^2$, so the sampling density is $p(\sigma)\propto 5/(5-4\sigma)^2$, 25 times higher at the pure-noise end than at the clean end. The bell weight, however, is zero at $\sigma=1$. The figure shows what the combination does.
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="Left: when DiffSynth trains Wan, the sampling density rises monotonically from 0.2 at σ=0 to 5 at σ=1; the bell-shaped loss weight peaks at σ=0.5 and is zero at both ends; their product peaks around σ=0.77. Right: split into 10 bins in σ, the last bin [0.9, 1.0) gets 36% of the samples but only 10% of the effective weight; the ESS/N of the weights is 0.69." width="1200" height="403" loading="lazy" /></picture>
@@ -233,6 +337,12 @@ where $\hat v$ is a moving average of squared gradients. Three consequences foll
 1. **Global scale does not matter.** Multiply the weight by any constant and $\hat m$ and $\sqrt{\hat v}$ scale together, so the update is unchanged. Only the relative shape of $w(\sigma)$ matters; the normalizer $Z$ does not.
 2. **Variance shrinks the effective step.** Roughly, $\hat m\approx G$ (the signal) and $\hat v\approx G^2+\operatorname{Var}$, so each coordinate's step is about $\eta\,|G|/\sqrt{G^2+\operatorname{Var}}$. With the same signal, more variance means less progress along it. B has more variance, so even at the same learning rate its effective step is smaller.
 3. **Spikes are remembered for a long time.** Heavy-tailed weights occasionally produce a large gradient, and $\hat v$ jumps with it. With $\beta_2=0.999$ the memory is about 1000 steps, and the effective learning rate stays depressed for that whole stretch. EDM2's move to $\beta_2=0.99$ is exactly about making Adam adapt faster to changes in gradient size.
+
+<div class="key" id="r6">
+
+Under Adam the overall scale of the weight does not matter, but larger gradient variance raises $\sqrt{\hat v}$ and shrinks the effective step by about $\sqrt{1/\text{ESS}}$; gradient spikes from heavy-tailed weights are also remembered by $\hat v$ for a long time.
+
+</div>
 
 Gradient clipping (SenseNova's `clip_grad_norm=1.0`, for example) happens before Adam and can cut off spikes, but it also distorts the direction of the clipped step. I did not find a diffusion paper that analyzes how loss weights interact with Adam's second moment. The three points above are this post's own reasoning; Section 6 tests point 2.
 
@@ -265,7 +375,11 @@ Each target is implemented four ways, all with the same expected gradient:
 - **C**: sample from $\tilde q^{\,*}\propto p^*\cdot r$, multiply by $p^*/\tilde q^{\,*}$. $r(\sigma)$ is measured at $\theta^*$, so this is an oracle optimum.
 - **E**: like A, but with the batch shrunk to $64\times\text{ESS}$, to test whether "B equals A with a smaller batch".
 
-Training: batch 64, 20,000 steps, with SGD and with Adam. Each sweeps 5 learning rates, each implementation takes its own best learning rate, and there are 3 seeds. The metric is the mean excess over the last 10% of steps (geometric mean across seeds). Code and full results are in `experiments/timestep_weighting/`.
+<div class="setup">
+
+Batch 64, 20,000 steps; SGD and Adam each sweep 5 learning rates, and each implementation takes its own best learning rate; 3 seeds. The metric is the mean excess $J(\theta)-J^*$ over the last 10% of steps, with a geometric mean across seeds. Code and full results are in `experiments/timestep_weighting/`.
+
+</div>
 
 ### 6.2 Results
 
@@ -279,11 +393,19 @@ Training: batch 64, 20,000 steps, with SGD and with Adam. Each sweeps 5 learning
 <figcaption>Left: gradient noise matches the 1/ESS prediction. Middle: tuning the learning rate does not make it up. Right: loss reweighting is equivalent to shrinking the batch by the ESS.</figcaption>
 </figure>
 
-**Gradient noise is exactly 1/ESS.** At the optimum, B's per-sample gradient second moment is 1.32, 1.47, 1.81 and 4.36 times A's, against the Section 5.1 predictions of 1.29, 1.46, 1.77 and 4.44. In this toy $r(\sigma)$ varies little where $p^*$ has mass, so the simple formula is enough.
+**Gradient noise matches 1/ESS.** At the optimum, B's per-sample gradient second moment is 1.32, 1.47, 1.81 and 4.36 times A's, against the Section 5.1 predictions of 1.29, 1.46, 1.77 and 4.44. In this toy $r(\sigma)$ varies little where $p^*$ has mass, so the simple formula is enough.
 
 **Tuning the learning rate does not make it up.** A lower learning rate lowers the noise but also slows convergence. With each implementation at its best, B's final excess is still 1.06 to 1.65 times A's (SGD) and 1.09 to 1.81 times (Adam), and the gap grows as the ESS shrinks.
 
-**Loss reweighting is equivalent to a smaller batch.** Shrinking A's batch to $64\times\text{ESS}$ puts its ratio to B between 0.97 and 1.04. So ESS can be read directly: **implementing a distribution through weights means only an ESS fraction of each batch is doing work.** By that count, about 31% of the batch is wasted when DiffSynth trains Wan, and anyone reproducing SenseNova's high-resolution distribution with uniform sampling plus weights would waste about 77%.
+**Loss reweighting is equivalent to a smaller batch.** Shrinking A's batch to $64\times\text{ESS}$ puts its ratio to B between 0.97 and 1.04.
+
+<div class="key" id="r7">
+
+In the toy experiment, implementing a distribution through weights works like implementing it through sampling with only an ESS fraction of each batch doing work. With each method at its own best learning rate the gap remains (1.06–1.65× under SGD, 1.09–1.81× under Adam), growing as ESS shrinks.
+
+</div>
+
+By that count, about 31% of the batch is wasted when DiffSynth trains Wan, and anyone reproducing SenseNova's high-resolution distribution with uniform sampling plus weights would waste about 77%.
 
 **Adam's effective step shrinks by $\sqrt{1/\text{ESS}}$.** At the same learning rate, B's $\sqrt{\hat v}$ at the end of training averages 1.15, 1.22, 1.34 and 2.06 times A's, almost the same as $\sqrt{1/\text{ESS}}$ (1.13, 1.21, 1.33, 2.11). This confirms point 2 of Section 5.3: late in training $\hat v$ is dominated by noise, B is noisier, and Adam automatically takes smaller steps. It also explains why in the SenseNova case B's curve falls behind from the start of training, not only at the final noise floor.
 

@@ -9,6 +9,20 @@ description: "从 Bayes 公式推导 classifier-free guidance，看它为什么�
 
 本文从 Bayes 公式出发推导 CFG，再看它在理论上错在哪里、后来的方法分别修了哪一环，最后讨论多条件 guidance 和不需要 CFG 的训练方法。文中的玩具模型都是高斯混合，score 和速度场都有解析解，所以所有交互图都在浏览器里实时精确计算，没有训练任何网络。
 
+文中带框的是主要结论，推导默认折叠，点开可看。
+
+<div class="note">
+
+**先说结论**
+
+1. 在每个固定的噪声水平，CFG 采样的是 $p_t(x)\,p_t(c\mid x)^w$：只放大图像与条件的匹配度（[结论 1](#r1)），等价于奖励点互信息、惩罚“典型”图像（[结论 2](#r2)）。
+2. 各噪声水平上的 tilt 互相不一致，CFG 串起来的结果比 $p_0(x)\,p_0(c\mid x)^w$ 更极端，多样性下降主要来自这里（[结论 3](#r3)）；高噪声下的隐式分类器几乎是平的（[结论 4](#r4)）。
+3. CFG 的收益混着条件对齐和质量修正两种成分，autoguidance 只保留后者（[结论 5](#r5)）。
+4. BAGEL 的嵌套多条件 CFG 让文字的有效强度变成 $w_Iw_T$，并多出一项惩罚“不看原图”的因子（[结论 6](#r6)）；代码里 scale 设成 0 不是无条件生成（[结论 7](#r7)）。
+5. 把 guidance 训练进模型只省掉推理算力，第 3 节的偏差原样继承（[结论 8](#r8)）。
+
+</div>
+
 **记号。** $s_u=\nabla_x\log p_t(x)$ 是无条件 score，$s_c=\nabla_x\log p_t(x\mid c)$ 是条件 score，$t$ 是噪声水平。本文的 $w$ 采用 Stable Diffusion 的约定：$w=0$ 是无条件生成，$w=1$ 是普通的条件生成。Ho & Salimans 原文写的是 $(1+w)\epsilon_c-w\epsilon_u$，那里的 $w=0$ 对应这里的 $w=1$，读论文时要换算。
 
 ## 1. 从 Bayes 公式到 CFG
@@ -95,6 +109,18 @@ $$
 <figcaption>蓝色是 CFG 的目标密度，橙色是直接指数放大。直接放大只会让分布在 0.75 附近变窄；CFG 的峰会越过 p(x|c) 自己的峰，被推到远离另一类的方向：w = 2、4、8 时峰分别约在 1.0、1.3、1.6。</figcaption>
 </figure>
 
+<div class="key" id="r2">
+
+CFG 的目标密度可以写成 $p_t(x\mid c)\cdot\mathrm{PMI}$ 的形式：
+
+$$
+\tilde p_t(x\mid c)\;\propto\;p_t(x\mid c)\left(\frac{p_t(x\mid c)}{p_t(x)}\right)^{w-1}=\frac{p_t(x\mid c)^{w}}{p_t(x)^{\,w-1}} .
+$$
+
+$w>1$ 时它在条件分布之上奖励点互信息，同时以负指数惩罚无条件概率高的“典型”图像。
+
+</div>
+
 这正是高 $w$ 下常见副作用的来源：颜色过饱和、对比度夸张、构图模式化。这类图像不像"平均图片"，分母小，于是被奖励。negative prompt 则是把分母换成 $p_t(x\mid c_{\mathrm{neg}})^{w-1}$，被压低的从"普通图像"变成了"你指定不想要的东西"。
 
 注意，"$p_t(x)$ 的指数保持为 1"只在乘积形式 $p_t(x)\,p_t(c\mid x)^w$ 里成立，因为 $p_t(c\mid x)$ 本身就含有 $1/p_t(x)$。换一种写法，CFG 对 $p_t(x)$ 的指数就是 $1-w$。
@@ -141,7 +167,15 @@ $$
 \tilde p_t(x_t)\;\propto\;p_t(x_t)\;\Big(\mathbb E\big[\,p_0(c\mid x_0)\;\big|\;x_t\,\big]\Big)^{w}.
 $$
 
-一个是"先取 $w$ 次方再平均"，一个是"先平均再取 $w$ 次方"。只要后验 $p(x_0\mid x_t)$ 覆盖了分类器取值不同的区域，两者就不相等。
+<details class="derive"><summary>推导：这两个式子从哪来</summary>
+
+**$p_t(c\mid x_t)$ 是后验平均。** 对 $x_0$ 积分，$p_t(c\mid x_t)=\int p(c\mid x_0,x_t)\,p(x_0\mid x_t)\,dx_0$。加噪与 $c$ 无关，给定 $x_0$ 后 $c$ 与 $x_t$ 独立，所以 $p(c\mid x_0,x_t)=p_0(c\mid x_0)$。
+
+**$q_t$ 是 $q_0$ 加噪后的边缘。** $q_t(x_t)=\int q_0(x_0)\,p(x_t\mid x_0)\,dx_0\propto\int p_0(x_0)\,p_0(c\mid x_0)^w\,p(x_t\mid x_0)\,dx_0$。由 Bayes，$p_0(x_0)\,p(x_t\mid x_0)=p_t(x_t)\,p(x_0\mid x_t)$，代入得 $q_t(x_t)\propto p_t(x_t)\int p(x_0\mid x_t)\,p_0(c\mid x_0)^w\,dx_0$。
+
+</details>
+
+一个是“先取 $w$ 次方再平均”，一个是“先平均再取 $w$ 次方”。$w>1$ 时 $y\mapsto y^w$ 是凸函数，由 Jensen 不等式前者总是不小于后者；只要后验 $p(x_0\mid x_t)$ 覆盖了分类器取值不同的区域，两者就不相等。
 
 <details class="derive"><summary>一个极端情形：类别完全分开时</summary>
 
@@ -164,7 +198,7 @@ Chidambaram et al. (2024) 在一维两类的设定下严格证明了这一点。
 <figcaption>蓝色类有两个子模式：左上角远离其他类，中间那个靠近橙色和绿色。w = 4 时，CFG 几乎把靠近中间的子模式完全丢掉（远/近 100 : 0），精确的 tilt 分布却仍是约 50 : 50；w = 10 时，CFG 有一半样本落在真实分布 3σ 之外，tilt 分布几乎没有变化。</figcaption>
 </figure>
 
-<div class="key" id="r2">
+<div class="key" id="r3">
 
 CFG 的每一步都在对一个噪声水平上的 tilt 做 score 上升，但这些 tilt 互相不一致，串起来的结果并不是 $p_0(x)\,p_0(c\mid x)^w$。实际效果比 tilt 分布更极端：样本被推向远离其他类的边缘，靠近类边界的模式被整片丢掉。高 $w$ 下的多样性下降主要来自这里，而不是来自 tilt 分布本身。
 
@@ -178,6 +212,12 @@ CFG 的差值 $s_c-s_u$ 是一个隐式分类器的梯度，而这个分类器�
 <div class="cw" data-widget="field" data-mode="classifier" data-t="0.8">需要 JavaScript 才能显示交互图。</div>
 <figcaption>把 t 从 0.1 拖到 0.95。噪声大时，p_t(c|x) 在整个平面上都接近先验 1/3，梯度变短，而且几乎处处指向同一个方向。此时乘以 w 并不会带来更多关于 c 的信息，只是把整团样本往同一个方向平移。</figcaption>
 </figure>
+
+<div class="key" id="r4">
+
+噪声大时，隐式分类器 $p_t(c\mid x)$ 在整个空间都接近先验，梯度短且方向几乎一致。这时乘以 $w$ 不增加关于 $c$ 的信息，只是把整团样本往同一方向平移，压缩多样性。
+
+</div>
 
 这对应 Kynkäänniemi et al. (2024) 的观察：在高噪声段加 guidance 基本只是在压缩多样性。真实模型里还有第二个问题：$s_c-s_u$ 是两个网络输出的差，两者的估计误差不会互相抵消，而是被 $w$ 一起放大。上一节 Chidambaram et al. 的第三个定理说的就是这件事。
 
@@ -210,14 +250,20 @@ $$
 
 </div>
 
-下面这个交互图把这些方法放到同一个玩具模型上比较。为了让"质量修正"有东西可修，这里的"训练好的模型"比真实数据略模糊（每个分量的 $\sigma$ 放大 1.3 倍），左右两边都用这个模型、同一批初始噪声。
+下面这个交互图把这些方法放到同一个玩具模型上比较。
+
+<div class="setup">
+
+真实数据是第 2.3 节的二维三类高斯混合，条件选蓝色类（有远、近两个子模式）。为了让“质量修正”有东西可修，“训练好的模型”比真实数据略模糊：每个分量的 $\sigma$ 放大 1.3 倍。左右两边都用这个模型、同一批 500 个初始噪声、固定种子，沿 ODE 采样。默认 $w=4$。两个指标都相对真实数据计算：超出 3σ 的样本比例（衡量推出支撑集），以及远、近两个子模式的样本比例（衡量多样性）。真实数据约为 1% 和 50 : 50。
+
+</div>
 
 <figure class="cw-fig">
 <div class="cw" data-widget="fixes" data-method="apg">需要 JavaScript 才能显示交互图。</div>
-<figcaption>左边固定是标准 CFG，右边是所选方法。图下的两个数字都是相对真实数据算的：超出 3σ 的比例衡量"推出支撑集"，远/近子模式比例衡量多样性。真实数据约为 1% 和 50 : 50。</figcaption>
+<figcaption>左边固定是标准 CFG，右边是所选方法。图下的两个数字即上面设置里的两个指标。</figcaption>
 </figure>
 
-默认参数下（$w=4$，500 个粒子，固定种子）的结果：
+默认参数下的结果：
 
 <div class="table-scroll" role="region" aria-label="玩具模型上的结果" tabindex="0">
 
@@ -300,7 +346,7 @@ $$
 s^*=\frac{\langle v_c,v_u\rangle}{\|v_u\|^2},\qquad \tilde v=(1-w)\,s^*v_u+w\,v_c .
 $$
 
-$s^*v_u$ 就是 $v_c$ 在 $v_u$ 方向上的投影。
+$s^*$ 是使 $\|v_c-s\,v_u\|^2$ 最小的 $s$（对 $s$ 求导：$-2\langle v_c,v_u\rangle+2s\|v_u\|^2=0$），所以 $s^*v_u$ 就是 $v_c$ 在 $v_u$ 方向上的投影。
 
 ### 4.3 在哪个流形上加：CFG++
 
@@ -312,7 +358,13 @@ $$
 
 $\lambda\in[0,1]$。和标准 DDIM 唯一的区别是最后一项用 $\hat\epsilon_u$ 而不是 $\hat\epsilon^{\lambda}$。
 
-把两者相减可以看出 $\lambda$ 为什么这么小却够用：CFG++ 每一步比"用 $\lambda$ 做插值的 DDIM"多走了 $-\sqrt{1-\bar\alpha_{t-1}}\,\lambda(\hat\epsilon_c-\hat\epsilon_u)$。这一项不随步长缩小，所以总的 guidance 强度会随步数累积。论文报告在 50 NFE 下 $\lambda=1$ 大致相当于 CFG 的 $\omega\approx12.5$；换一个步数，这个对应关系也会变。
+把两者相减可以看出 $\lambda$ 为什么这么小却够用：CFG++ 每一步比“用 $\lambda$ 做插值的 DDIM”多走了 $-\sqrt{1-\bar\alpha_{t-1}}\,\lambda(\hat\epsilon_c-\hat\epsilon_u)$。这一项不随步长缩小，所以总的 guidance 强度会随步数累积。论文报告在 50 NFE 下 $\lambda=1$ 大致相当于 CFG 的 $\omega\approx12.5$；换一个步数，这个对应关系也会变。
+
+<details class="derive"><summary>推导</summary>
+
+标准 DDIM 用 $\hat\epsilon^{\lambda}$ 重新加噪：$x_{t-1}=\sqrt{\bar\alpha_{t-1}}\,\hat x_0^{\lambda}+\sqrt{1-\bar\alpha_{t-1}}\,\hat\epsilon^{\lambda}$。CFG++ 只把最后的 $\hat\epsilon^{\lambda}$ 换成 $\hat\epsilon_u$，两者之差为 $\sqrt{1-\bar\alpha_{t-1}}\,(\hat\epsilon_u-\hat\epsilon^{\lambda})=-\sqrt{1-\bar\alpha_{t-1}}\,\lambda(\hat\epsilon_c-\hat\epsilon_u)$。
+
+</details>
 
 ### 4.4 拿谁当基线：Autoguidance
 
@@ -329,7 +381,11 @@ condition 完全没变，图像质量却明显提升，而且不像 CFG 那样�
 - **条件对齐**：第 2 节说的点互信息那部分；
 - **质量修正**：无条件模型任务更难、拟合更差，$s_c-s_u$ 的方向里有一部分其实是"远离模型误差"的方向。
 
-autoguidance 只保留后者，所以它不会把样本推离其他类。更完整的说法是：CFG 放大的是"好估计相对差估计"的差值，condition 只是其中一种差别的来源。
+<div class="key" id="r5">
+
+CFG 放大的是“好估计相对差估计”的差值，condition 只是其中一种差别的来源。它的收益里混着条件对齐和质量修正；autoguidance 只保留质量修正，所以不会把样本推离其他类。
+
+</div>
 
 Negative prompt 也是在换基线：把 $s_u$ 换成 $s_{c_{\mathrm{neg}}}$，目标密度变成 $p_t(x\mid c)^w/p_t(x\mid c_{\mathrm{neg}})^{w-1}$。
 
@@ -369,13 +425,29 @@ $$
 v''=(1-w_I)\,v_T+w_I(1-w_T)\,v_I+w_Iw_T\,v_{TI},
 $$
 
-三个系数之和为 1。在 flow matching 里，固定 $t$ 时速度是 score 的仿射函数，系数和为 1 才能保证 $x$ 项不被缩放，这样的组合才等价于对 log-density 加权。把每个 $\log p(x\mid\cdot)$ 用 Bayes 公式拆开、合并系数，得到
+三个系数之和为 1。在 flow matching 里，固定 $t$ 时速度是 score 的仿射函数 $v=a_t\,x+b_t\,s$。对系数 $c_k$ 做组合得 $\sum_kc_kv_k=(\sum_kc_k)\,a_tx+b_t\sum_kc_ks_k$，只有 $\sum_kc_k=1$ 时 $x$ 项不被缩放，组合才等价于对 score 加权，也就是对 log-density 加权。把每个 $\log p(x\mid\cdot)$ 用 Bayes 公式拆开、合并系数，得到
 
 $$
 \tilde p\;\propto\;p(x)\cdot p(I\mid x)^{w_I}\cdot p(T\mid x,I)^{\,w_Iw_T}\cdot p(T\mid x)^{\,1-w_I}.
 $$
 
-<div class="key" id="r3">
+<details class="derive"><summary>推导</summary>
+
+目标的 log-density 是 $(1-w_I)\log p(x\mid T)+w_I(1-w_T)\log p(x\mid I)+w_Iw_T\log p(x\mid T,I)$。由 Bayes（丢掉与 $x$ 无关的常数）：
+
+$$
+\begin{aligned}
+\log p(x\mid T)&=\log p(x)+\log p(T\mid x),\\
+\log p(x\mid I)&=\log p(x)+\log p(I\mid x),\\
+\log p(x\mid T,I)&=\log p(x)+\log p(I\mid x)+\log p(T\mid x,I).
+\end{aligned}
+$$
+
+逐项合并：$\log p(x)$ 的系数为 $(1-w_I)+w_I(1-w_T)+w_Iw_T=1$；$\log p(I\mid x)$ 为 $w_I(1-w_T)+w_Iw_T=w_I$；$\log p(T\mid x,I)$ 为 $w_Iw_T$；$\log p(T\mid x)$ 为 $1-w_I$。
+
+</details>
+
+<div class="key" id="r6">
 
 BAGEL 的嵌套 CFG 有三个特点：
 
@@ -408,6 +480,12 @@ else:
 - scale 设成 0 **不会**得到无条件生成。按公式，$w_T=0$ 应该退回 $v_I$；但代码的判断是 `> 1.0`，0 不满足，整层被跳过，结果是 full-condition 的 $v_{TI}$。
 - 只要 $w_T\le1$，图像 guidance 也不会执行，不管 $w_I$ 设成多少。
 
+<div class="key" id="r7">
+
+BAGEL 代码里，某个 scale 设成 1 是关闭这一层；设成 0 不是无条件生成，而是整层被跳过、退回全条件输出。$w_T\le1$ 时图像 guidance 也一起失效。
+
+</div>
+
 notebook 里的默认值：
 
 <div class="table-scroll" role="region" aria-label="BAGEL 默认 CFG 参数" tabindex="0">
@@ -419,7 +497,7 @@ notebook 里的默认值：
 
 </div>
 
-两者的 `cfg_renorm_min` 都是 0，`timestep_shift` 都是 3，都是 50 步。另外，按代码阅读（没有实际运行），`app.py` 的文生图函数没有传 `cfg_img_scale`，会继承函数签名里的默认值 1.5。文生图时"不给图像"的分支和条件分支上下文相同，$v_T\approx v_{TI}$，代入嵌套公式后文字的有效 scale 变成 $1+1.5\,(w_T-1)$，$w_T=4$ 时约为 5.5。
+两者的 `cfg_renorm_min` 都是 0，`timestep_shift` 都是 3，都是 50 步。另外，按代码阅读（没有实际运行），`app.py` 的文生图函数没有传 `cfg_img_scale`，会继承函数签名里的默认值 1.5。文生图时“不给图像”的分支和条件分支上下文相同，$v_T\approx v_{TI}$。代入展开式，$v''=v_I+\big(1+w_I(w_T-1)\big)(v_{TI}-v_I)$，所以文字的有效 scale 变成 $1+1.5\,(w_T-1)$，$w_T=4$ 时约为 5.5。
 
 下面的计算器把两种形式放在一起，可以切换"按公式"和"按代码"。
 
@@ -458,7 +536,15 @@ $$
 
 ### 6.4 省掉的是算力，不是问题
 
-这三种方法学到的目标，都是每个噪声水平上的 $p_t(x\mid c)\,p_t(c\mid x)^w$，或者等价的 CFG score 组合。它们把推理开销减半，但第 3 节的问题原封不动地继承了下来：串起来的仍然不是 $p_0(x)\,p_0(c\mid x)^w$，样本仍会被推向边缘。想同时解决两件事，需要的是第 4 节那类改变 guidance 本身的方法。
+这三种方法学到的目标，都是每个噪声水平上的 $p_t(x\mid c)\,p_t(c\mid x)^w$，或者等价的 CFG score 组合。
+
+<div class="key" id="r8">
+
+guidance distillation、model-guidance 和 guidance-free training 把推理开销减半，但学到的仍是逐噪声水平的 tilt，第 3 节的问题原样继承：串起来的仍然不是 $p_0(x)\,p_0(c\mid x)^w$，样本仍会被推向边缘。
+
+</div>
+
+想同时解决两件事，需要的是第 4 节那类改变 guidance 本身的方法。
 
 ## 7. 小结
 
