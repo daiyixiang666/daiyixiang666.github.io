@@ -460,72 +460,82 @@ batch 64，20000 步；SGD 和 Adam 各试 5 个学习率，每种方式取它�
 
 ## 附录 A：训练代码里的实际做法
 
-核查日期 2026-11-28。"代码"表示读自固定 commit 的源码（未运行）；"论文"表示代码不公开，只能引用论文描述。$\sigma$ 列统一换算成本文约定（$\sigma=1$ 为纯噪声）；"原约定"列标出代码库自己用的方向。"无 shift"指训练时不做 shift。
+核查日期 2026-11-28。带链接的条目读自固定 commit 的源码（没有运行）；标"论文"的条目没有公开训练代码，只能引用论文的描述。表中的 σ 都已换算成本文的约定（σ=1 为纯噪声）；JiT、SenseNova、Lumina-Image-2.0 和 diffusers Lumina2 脚本的代码本身用 t=1 表示干净图。"权重"一列同时列出代码里显式写的权重，和网络输出形式带来的隐式权重（第 2 节）。除特别注明外，网络都预测 v，loss 也在 v 上算。
 
 ### A.1 图像模型与训练框架
 
 <div class="table-scroll" role="region" aria-label="图像模型" tabindex="0">
 
-| 模型 / 代码库 | 采样分布 | shift | 显式权重 | 预测 → 目标（隐式权重） | 原约定 | 来源 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| diffusers SD3 脚本 | logit-normal(0,1) | 静态 3 | 无；`sigma_sqrt`/`cosmap` 可选，配均匀采样 | v 网络，x 空间 loss ⇒ $\sigma^2\|\Delta v\|^2$ | σ=1 噪声 | [代码](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/src/diffusers/training_utils.py#L366-L408) |
-| diffusers FLUX / Qwen-Image 脚本 | 均匀 | 无（动态配置被忽略） | 无 | v | σ=1 噪声 | 代码 |
-| diffusers Lumina2 脚本 | 均匀 | 静态 6，但插值反向 ⇒ 推向干净端 | 无 | $x-\epsilon$ | σ=1 干净 | [代码](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/examples/dreambooth/train_dreambooth_lora_lumina2.py#L1380-L1417) |
-| kohya sd-scripts（FLUX） | 默认 shift 3 下均匀；可选 sigmoid、`flux_shift` | 静态 3 | 仅 `sigma_scaled` 时 | 默认 `sigma_scaled`，文档推荐 raw | σ=1 噪声 | [代码](https://github.com/kohya-ss/sd-scripts/blob/88ff6b5391e89822d0463df8769591273d0d28b1/library/flux_train_utils.py#L521-L587) |
-| ai-toolkit | logit-normal(0,1) 网格 | 默认无 | 钟形表，默认关 | v | σ=1 噪声 | [代码](https://github.com/ostris/ai-toolkit/blob/89680b0e84a6aa0540d44b93025056b128369e54/toolkit/samplers/custom_flowmatch_sampler.py#L131-L145) |
-| x-flux | shift 后网格上均匀 | 固定按 1024²（约 3.16） | 无 | v | σ=1 噪声 | [代码](https://github.com/XLabs-AI/x-flux/blob/47495425dbed499be1e8e5a6e52628b07349cba2/train_flux_lora_deepspeed.py#L199-L271) |
-| Sana | logit-normal(0,1) | 静态 3（512 和 1024 相同） | `sqrt(1+σ²)/σ` 存在，默认关 | v | σ=1 噪声 | [代码](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75) |
-| Qwen-Image（DiffSynth） | 均匀下标 | 训练固定 $\mu=0.8$；推理动态 | **钟形，默认开** | v | σ=1 噪声 | [代码](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/flow_match.py#L462-L472) |
-| Lumina-Image-2.0 | logit-normal(0,1) | 训练动态（1024² 时 $\mu=1.15$）；推理静态 6 | 无 | v | t=1 干净 | [代码](https://github.com/Alpha-VLLM/Lumina-Image-2.0/blob/4a4d6f856115db07e8ae127280ebcc3d9f65004e/transport/transport.py#L111-L137) |
-| SD3 / SD3.5 | 论文：logit-normal(0,1) | 推理静态 3 | — | v | σ=1 噪声 | 论文；[推理代码](https://github.com/Stability-AI/sd3.5/blob/8565799a3b41eb0c7ba976d18375f0f753f56402/sd3_infer.py#L503-L530) |
-| FLUX.1 | 无训练代码 | 推理动态 $\mu$：0.5→1.15 | — | v | σ=1 噪声 | [推理代码](https://github.com/black-forest-labs/flux/blob/802fb4713906133fcbd0d8dc5351620ca4773036/src/flux/sampling.py#L277-L305) |
-| Z-Image / HiDream-I1 / HunyuanImage-2.1 | 无训练代码 | 推理静态 6 / 6 或 3 / 5 | — | v | — | 推理代码 |
+| 模型 | 采样分布 | shift | 权重 |
+| :--- | :--- | :--- | :--- |
+| [diffusers SD3 脚本](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/src/diffusers/training_utils.py#L366-L408) | logit-normal(0,1) | 固定 3 | 隐式 $\sigma^2$（预测 v，在 x 上算 loss）；可选 `sigma_sqrt`、`cosmap` |
+| diffusers FLUX / Qwen-Image 脚本 | 均匀 | 无（动态 shift 没生效） | 无 |
+| [diffusers Lumina2 脚本](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/examples/dreambooth/train_dreambooth_lora_lumina2.py#L1380-L1417) | 均匀 | 固定 6，但方向反了，推向干净端 | 无 |
+| [kohya sd-scripts（FLUX）](https://github.com/kohya-ss/sd-scripts/blob/88ff6b5391e89822d0463df8769591273d0d28b1/library/flux_train_utils.py#L521-L587) | 默认均匀；可选 sigmoid、`flux_shift` | 固定 3 | 默认开 `sigma_scaled`，文档建议关掉 |
+| [ai-toolkit](https://github.com/ostris/ai-toolkit/blob/89680b0e84a6aa0540d44b93025056b128369e54/toolkit/samplers/custom_flowmatch_sampler.py#L131-L145) | logit-normal(0,1) 网格 | 默认无 | 钟形表，默认关 |
+| [x-flux](https://github.com/XLabs-AI/x-flux/blob/47495425dbed499be1e8e5a6e52628b07349cba2/train_flux_lora_deepspeed.py#L199-L271) | shift 后的网格上均匀 | 固定按 1024²，约 3.16 | 无 |
+| [Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75) | logit-normal(0,1) | 固定 3（512 和 1024 一样） | 有 `sqrt(1+σ²)/σ`，默认关 |
+| [Qwen-Image（DiffSynth）](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/flow_match.py#L462-L472) | 均匀抽网格下标 | 训练固定 $\mu=0.8$；推理动态 | **钟形，默认开** |
+| [Lumina-Image-2.0](https://github.com/Alpha-VLLM/Lumina-Image-2.0/blob/4a4d6f856115db07e8ae127280ebcc3d9f65004e/transport/transport.py#L111-L137) | logit-normal(0,1) | 训练动态（1024² 时 $\mu=1.15$）；推理固定 6 | 无 |
+| SD3 / SD3.5（论文；[推理代码](https://github.com/Stability-AI/sd3.5/blob/8565799a3b41eb0c7ba976d18375f0f753f56402/sd3_infer.py#L503-L530)） | logit-normal(0,1) | 推理固定 3 | 未说明 |
+| FLUX.1（[推理代码](https://github.com/black-forest-labs/flux/blob/802fb4713906133fcbd0d8dc5351620ca4773036/src/flux/sampling.py#L277-L305)） | 无训练代码 | 推理动态，$\mu$ 从 0.5 到 1.15 | 未说明 |
+| Z-Image / HiDream-I1 / HunyuanImage-2.1 | 无训练代码 | 推理固定 6 / 6 或 3 / 5 | 未说明 |
 
 </div>
+
+diffusers Lumina2 脚本的预测目标是方向相反的 $x-\epsilon$，和 v 只差一个符号。
 
 ### A.2 视频模型
 
 <div class="table-scroll" role="region" aria-label="视频模型" tabindex="0">
 
-| 模型 | 采样分布 | shift | 显式权重 | 预测 → 目标 | 视频特有 | 来源 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Wan 2.1（论文） | logit-normal | 未说明 | 无 | v | — | 论文 |
-| Wan 2.1/2.2（DiffSynth） | shift 5 网格上均匀下标，每步一个 t | 静态 5；官方推理 5 或 12 | **钟形，默认开** | v | TI2V 首帧干净、t=0、不计 loss；2.2 MoE 两个专家按 σ≈0.875 截断分别训练 | [代码](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/loss.py#L11-L32) |
-| HunyuanVideo-1.5 | logit-normal(0,1) | 训练静态 3，验证 5 | 无 | v | I2V 概率 0.3，首帧仍计 loss | [代码](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755) |
-| Open-Sora 2.0 | logit-normal(0,1) | **动态**：res_lin(tokens)·$\sqrt T$，训练推理一致 | 无 | v | 条件帧默认仍计 loss | [代码](https://github.com/hpcaitech/Open-Sora/blob/7ad6a96a135feb81f755c84fb391818718f6beb2/scripts/diffusion/train.py#L384-L390) |
-| Open-Sora-Plan 1.3 | 分层均匀整数 t | zero-terminal-SNR | **Min-SNR-5** | DDPM v-pred | 按非 padding 帧平均 | [代码](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0491d5789c81105451710bbb2eae6ea63c4fe63c/opensora/train/train_t2v_diffusers.py#L754-L770) |
-| Open-Sora-Plan 1.5 | logit-normal(0,1) | 动态（只看空间 token） | 无 | v | — | [代码](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0d7decfc3a9d50060afaae020614d4d4897c509b/mindspeed_mm/models/diffusion/opensoraplanv1_5_scheduler.py#L171-L187) |
-| LTX-2 | logit-normal(μ(tokens), 1)，按分位数拉伸，混 10% 均匀 | 动态，μ 0.95→2.05 | 无 | v | 条件 token t=0 且不计 loss | [代码](https://github.com/Lightricks/LTX-2/blob/c3a7efb18256cba2d76cc32f5b47811d7c9ad642/packages/ltx-trainer/src/ltx_trainer/timestep_samplers.py#L77-L134) |
-| CogVideoX | 均匀整数 t | logSNR shift（2B 为 3） | $1/(1-\bar\alpha)$，**抵消后等于纯 v-MSE** | v-pred | I2V 通道拼接 | [代码](https://github.com/zai-org/CogVideo/blob/7a1af7154511e0ce4e4be8d62faa8c5e5a3532d2/finetune/models/cogvideox_t2v/lora_trainer.py#L124-L174) |
-| Mochi 1（微调） | 均匀 | 无 | 无 | $x-\epsilon$ | — | [代码](https://github.com/genmoai/mochi/blob/15c9bad662df1fa3e7b53136423695b286484c08/demos/fine_tuner/train.py#L289-L373) |
-| Cosmos-Predict2 | $\log\sigma\sim\mathcal N(0,1)$ | 视频 σ×√24（约 shift 4.9） | $(1+\sigma)^2/\sigma^2$，**抵消后等于纯 v-MSE** | v | — | [代码](https://github.com/nvidia-cosmos/cosmos-predict2/blob/661da4774b0ca41d082a0ecbeb47550bcf07e03f/cosmos_predict2/models/video2world_model.py#L440-L452) |
-| Cosmos-Predict2.5 | logit-normal(0,1) | 静态 5；代码断言不支持动态 | 断言为 uniform | v | — | [代码](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135) |
-| HunyuanVideo 1.0 | 论文：logit-normal | 推理 7（少于 20 步时 17） | 无 | v | — | 论文 |
-| MAGI-1 | 论文：logit-normal(0, 0.5) + shift | 约 70% 算力分给最嘈杂的 30% | — | v | — | 论文 |
-| Movie Gen / Seedance 1.0 | 论文：logit-normal；Seedance 另有分辨率和时长相关 shift | — | — | v | — | 论文 |
+| 模型 | 采样分布 | shift | 权重 |
+| :--- | :--- | :--- | :--- |
+| Wan 2.1（论文） | logit-normal | 未说明 | 无 |
+| [Wan 2.1/2.2（DiffSynth）](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/loss.py#L11-L32) | shift-5 网格上均匀抽下标，每步一个 t | 训练 5；官方推理 5 或 12 | **钟形，默认开** |
+| [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755) | logit-normal(0,1) | 训练 3，验证 5 | 无 |
+| [Open-Sora 2.0](https://github.com/hpcaitech/Open-Sora/blob/7ad6a96a135feb81f755c84fb391818718f6beb2/scripts/diffusion/train.py#L384-L390) | logit-normal(0,1) | 动态：res_lin(tokens)·$\sqrt T$，训练推理一致 | 无 |
+| [Open-Sora-Plan 1.3](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0491d5789c81105451710bbb2eae6ea63c4fe63c/opensora/train/train_t2v_diffusers.py#L754-L770) | 分层均匀抽整数 t | zero-terminal-SNR 调度 | **Min-SNR-5** |
+| [Open-Sora-Plan 1.5](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0d7decfc3a9d50060afaae020614d4d4897c509b/mindspeed_mm/models/diffusion/opensoraplanv1_5_scheduler.py#L171-L187) | logit-normal(0,1) | 动态，只看空间 token 数 | 无 |
+| [LTX-2](https://github.com/Lightricks/LTX-2/blob/c3a7efb18256cba2d76cc32f5b47811d7c9ad642/packages/ltx-trainer/src/ltx_trainer/timestep_samplers.py#L77-L134) | logit-normal(μ(tokens), 1)，按分位数拉伸，混入 10% 均匀 | 动态，μ 从 0.95 到 2.05 | 无 |
+| [CogVideoX](https://github.com/zai-org/CogVideo/blob/7a1af7154511e0ce4e4be8d62faa8c5e5a3532d2/finetune/models/cogvideox_t2v/lora_trainer.py#L124-L174) | 均匀抽整数 t | logSNR shift（2B 为 3） | $1/(1-\bar\alpha)$，抵消后等于不加权 |
+| [Mochi 1（微调）](https://github.com/genmoai/mochi/blob/15c9bad662df1fa3e7b53136423695b286484c08/demos/fine_tuner/train.py#L289-L373) | 均匀 | 无 | 无 |
+| [Cosmos-Predict2](https://github.com/nvidia-cosmos/cosmos-predict2/blob/661da4774b0ca41d082a0ecbeb47550bcf07e03f/cosmos_predict2/models/video2world_model.py#L440-L452) | $\log\sigma\sim\mathcal N(0,1)$ | 视频 σ×√24，约等于 shift 4.9 | $(1+\sigma)^2/\sigma^2$，抵消后等于不加权 |
+| [Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135) | logit-normal(0,1) | 固定 5，代码断言不支持动态 | 代码断言为不加权 |
+| HunyuanVideo 1.0（论文） | logit-normal | 推理 7（少于 20 步时 17） | 无 |
+| MAGI-1（论文） | logit-normal(0, 0.5) + shift | 约 70% 训练量给最嘈杂的 30% | 未说明 |
+| Movie Gen / Seedance 1.0（论文） | logit-normal | Seedance 按分辨率和时长调 shift | 未说明 |
 
 </div>
+
+预测目标：Open-Sora-Plan 1.3 和 CogVideoX 用 DDPM 的 v-prediction，Mochi 1 预测 $x-\epsilon$，其余都是 v。视频特有的处理：
+
+- Wan（DiffSynth）：TI2V 的首帧保持干净（t=0），不计 loss；Wan 2.2 的两个专家在 σ≈0.875 处切开，分别训练。
+- HunyuanVideo-1.5：30% 的概率做 I2V，首帧仍计 loss。Open-Sora 2.0 的条件帧默认也计 loss。
+- LTX-2：条件 token 设为 t=0，不计 loss。Open-Sora-Plan 1.3 只在非 padding 帧上平均 loss。CogVideoX 的 I2V 用通道拼接输入条件帧。
 
 ### A.3 研究代码库与统一多模态模型
 
 <div class="table-scroll" role="region" aria-label="研究代码库与统一模型" tabindex="0">
 
-| 模型 | 采样分布 | shift | 显式权重 | 预测 → 目标（隐式权重） | 其他 | 来源 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| EDM | $\ln\sigma\sim\mathcal N(-1.2,1.2^2)$ | — | $\lambda=1/c_\text{out}^2$ | 网络输出上有效权重为 1 | — | [代码](https://github.com/NVlabs/edm/blob/008a4e5316c8e3bfe61a62f874bddba254295afb/training/loss.py#L67-L79) |
-| EDM2 | $\ln\sigma\sim\mathcal N(-0.4,1.0)$（512） | — | $\lambda/e^{u(\sigma)}+u$，$u$ 可学 | 同 EDM | — | [代码](https://github.com/NVlabs/edm2/blob/4bf8162f601bcc09472ce8a32dd0cbe8889dc8fc/training/training_loop.py#L29-L40) |
-| SiT | 均匀 | — | 无 | v | — | [代码](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111) |
-| REPA | 默认均匀；可选 logit-normal(0,1) | — | 无（名为 `--weighting` 的参数其实改的是采样） | v | REPA 损失 ×0.5 | [代码](https://github.com/sihyun-yu/REPA/blob/67f714503e3892f993844aab088ffc5791c92613/loss.py#L56-L66) |
-| LightningDiT | logit-normal(0,1) | 无 | 无 | v + 余弦损失 | — | [代码](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118) |
-| **JiT** | logit-normal，JiT 方向 (−0.8, 0.8)，即 σ 方向 (+0.8, 0.8) | 无；高分辨率放大噪声 | 无 | **x 预测，v loss ⇒ $\|\Delta x\|^2/\max(\sigma,0.05)^2$** | — | [代码](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63) |
-| RAE | 截断 logit-normal(0,1) | $s=\sqrt{CHW/4096}\approx6.93$ | 无 | v | — | [代码](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181) |
-| **SenseNova-U1/U1.5** | logit-normal，JiT 方向 (−0.8, 0.8) | 启动脚本关闭；噪声 ×$\sqrt{L/64}$ ≈ 平移 $\ln c$ | 无（时间维度） | **x 预测，v loss ⇒ $1/\sigma^2$** | 每 token 权重 $1/\sqrt L$；noise-scale embedding | [代码](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88) |
-| BAGEL | logit-normal(0,1) | 代码默认训练 1、推理 3；论文为预训练 1、继续训练 4 | 无 | v | 代码 CE:MSE=1:1，论文为 0.25:1 | [代码](https://github.com/ByteDance-Seed/Bagel/blob/a2fa77dd8caeefc41e6607ae0ec17408d3f4ee9f/modeling/bagel/bagel.py#L190-L192) |
-| Show-o2 | logit-normal(0,1) | 训练固定约 1.79；推理 3 | 无 | v | NTP 损失系数 0.2（阶段 1） | [代码](https://github.com/showlab/Show-o/blob/45a5a2de01d1ebd10cd5864d29310a76476cdf23/show-o2/transport/transport.py#L119-L139) |
-| OmniGen2 | logit-normal(0,1) | 训练逐图动态（1024² 时 3.16）；推理另一个公式 | 无 | v | — | [代码](https://github.com/VectorSpaceLab/OmniGen2/blob/18e6f9d5271b517fcb32e999f10df943ae9b8f20/omnigen2/transport/transport.py#L127-L156) |
-| BLIP3o | 均匀 | 无 | 无 | v | CE:扩散 = 1:1 | [代码](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166) |
+| 模型 | 采样分布 | shift | 权重 |
+| :--- | :--- | :--- | :--- |
+| [EDM](https://github.com/NVlabs/edm/blob/008a4e5316c8e3bfe61a62f874bddba254295afb/training/loss.py#L67-L79) | $\ln\sigma\sim\mathcal N(-1.2,1.2^2)$ | — | $\lambda=1/c_\text{out}^2$，换算到网络输出上为 1 |
+| [EDM2](https://github.com/NVlabs/edm2/blob/4bf8162f601bcc09472ce8a32dd0cbe8889dc8fc/training/training_loop.py#L29-L40) | $\ln\sigma\sim\mathcal N(-0.4,1.0)$（512） | — | $\lambda/e^{u(\sigma)}+u$，$u$ 可学 |
+| [SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111) | 均匀 | — | 无 |
+| [REPA](https://github.com/sihyun-yu/REPA/blob/67f714503e3892f993844aab088ffc5791c92613/loss.py#L56-L66) | 默认均匀；可选 logit-normal(0,1) | — | 无（叫 `--weighting` 的参数其实改的是采样） |
+| [LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118) | logit-normal(0,1) | 无 | 无 |
+| [**JiT**](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63) | logit-normal(0.8, 0.8) | 无；高分辨率时放大噪声 | **隐式 $1/\max(\sigma,0.05)^2$**（预测 x，在 v 上算 loss） |
+| [RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181) | 截断 logit-normal(0,1) | $s=\sqrt{CHW/4096}\approx6.93$ | 无 |
+| [**SenseNova-U1/U1.5**](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88) | logit-normal(0.8, 0.8) | 启动脚本里关闭；噪声 ×$\sqrt{L/64}$，约等于 logit 平移 $\ln c$ | **隐式 $1/\sigma^2$**（同 JiT） |
+| [BAGEL](https://github.com/ByteDance-Seed/Bagel/blob/a2fa77dd8caeefc41e6607ae0ec17408d3f4ee9f/modeling/bagel/bagel.py#L190-L192) | logit-normal(0,1) | 代码默认训练 1、推理 3；论文为预训练 1、继续训练 4 | 无 |
+| [Show-o2](https://github.com/showlab/Show-o/blob/45a5a2de01d1ebd10cd5864d29310a76476cdf23/show-o2/transport/transport.py#L119-L139) | logit-normal(0,1) | 训练固定约 1.79；推理 3 | 无 |
+| [OmniGen2](https://github.com/VectorSpaceLab/OmniGen2/blob/18e6f9d5271b517fcb32e999f10df943ae9b8f20/omnigen2/transport/transport.py#L127-L156) | logit-normal(0,1) | 训练按每张图动态（1024² 时 3.16）；推理用另一个公式 | 无 |
+| [BLIP3o](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166) | 均匀 | 无 | 无 |
 
 </div>
+
+JiT 和 SenseNova 的采样分布在它们自己的方向（t=1 为干净）上写作 logit-normal(−0.8, 0.8)，表中已换算成 σ 方向。其他细节：SenseNova 每个 token 的 loss 权重是 $1/\sqrt L$，并加了 noise-scale embedding；LightningDiT 另加余弦 loss；REPA 的对齐 loss 系数为 0.5；BAGEL 代码里文本和图像 loss 的比例是 CE:MSE = 1:1，论文是 0.25:1；Show-o2 第一阶段文本 loss 系数为 0.2；BLIP3o 的 CE 和扩散 loss 为 1:1。
 
 ## 参考文献
 

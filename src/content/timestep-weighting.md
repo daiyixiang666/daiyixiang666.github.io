@@ -460,72 +460,82 @@ Looking back over the history, the field has kept moving from changing weights t
 
 ## Appendix A: what training code actually does
 
-Checked on 2026-11-28. "Code" means read from source at a pinned commit (not run); "paper" means the code is not public and only the paper's description is cited. The $\sigma$ columns are converted to this post's convention ($\sigma=1$ is pure noise); the "Native" column gives the codebase's own direction. "No shift" means no shift at training time.
+Checked on 2026-11-28. Linked entries were read from source at a pinned commit (not run); entries marked "paper" have no public training code, so only the paper's description is cited. All σ values are converted to this post's convention (σ=1 is pure noise); the code of JiT, SenseNova, Lumina-Image-2.0 and the diffusers Lumina2 script itself uses t=1 for clean. The "Weight" column lists both the weight written explicitly in code and the implicit weight from what the network outputs (Section 2). Unless noted, the network predicts v and the loss is computed on v.
 
 ### A.1 Image models and training frameworks
 
 <div class="table-scroll" role="region" aria-label="Image models" tabindex="0">
 
-| Model / codebase | Sampling | Shift | Explicit weight | Prediction → target (implicit weight) | Native | Source |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| diffusers SD3 script | logit-normal(0,1) | static 3 | none; `sigma_sqrt`/`cosmap` optional, with uniform sampling | v network, loss in x space ⇒ $\sigma^2\|\Delta v\|^2$ | σ=1 noise | [code](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/src/diffusers/training_utils.py#L366-L408) |
-| diffusers FLUX / Qwen-Image scripts | uniform | none (dynamic config ignored) | none | v | σ=1 noise | code |
-| diffusers Lumina2 script | uniform | static 6, but interpolation reversed ⇒ pushes toward clean | none | $x-\epsilon$ | σ=1 clean | [code](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/examples/dreambooth/train_dreambooth_lora_lumina2.py#L1380-L1417) |
-| kohya sd-scripts (FLUX) | uniform under default shift 3; sigmoid, `flux_shift` optional | static 3 | only with `sigma_scaled` | default `sigma_scaled`; docs recommend raw | σ=1 noise | [code](https://github.com/kohya-ss/sd-scripts/blob/88ff6b5391e89822d0463df8769591273d0d28b1/library/flux_train_utils.py#L521-L587) |
-| ai-toolkit | logit-normal(0,1) grid | none by default | bell table, off by default | v | σ=1 noise | [code](https://github.com/ostris/ai-toolkit/blob/89680b0e84a6aa0540d44b93025056b128369e54/toolkit/samplers/custom_flowmatch_sampler.py#L131-L145) |
-| x-flux | uniform on shifted grid | fixed for 1024² (about 3.16) | none | v | σ=1 noise | [code](https://github.com/XLabs-AI/x-flux/blob/47495425dbed499be1e8e5a6e52628b07349cba2/train_flux_lora_deepspeed.py#L199-L271) |
-| Sana | logit-normal(0,1) | static 3 (same at 512 and 1024) | `sqrt(1+σ²)/σ` exists, off by default | v | σ=1 noise | [code](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75) |
-| Qwen-Image (DiffSynth) | uniform index | training fixed $\mu=0.8$; inference dynamic | **bell, on by default** | v | σ=1 noise | [code](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/flow_match.py#L462-L472) |
-| Lumina-Image-2.0 | logit-normal(0,1) | training dynamic ($\mu=1.15$ at 1024²); inference static 6 | none | v | t=1 clean | [code](https://github.com/Alpha-VLLM/Lumina-Image-2.0/blob/4a4d6f856115db07e8ae127280ebcc3d9f65004e/transport/transport.py#L111-L137) |
-| SD3 / SD3.5 | paper: logit-normal(0,1) | inference static 3 | — | v | σ=1 noise | paper; [inference code](https://github.com/Stability-AI/sd3.5/blob/8565799a3b41eb0c7ba976d18375f0f753f56402/sd3_infer.py#L503-L530) |
-| FLUX.1 | no training code | inference dynamic $\mu$: 0.5→1.15 | — | v | σ=1 noise | [inference code](https://github.com/black-forest-labs/flux/blob/802fb4713906133fcbd0d8dc5351620ca4773036/src/flux/sampling.py#L277-L305) |
-| Z-Image / HiDream-I1 / HunyuanImage-2.1 | no training code | inference static 6 / 6 or 3 / 5 | — | v | — | inference code |
+| Model | Sampling | Shift | Weight |
+| :--- | :--- | :--- | :--- |
+| [diffusers SD3 script](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/src/diffusers/training_utils.py#L366-L408) | logit-normal(0,1) | fixed 3 | implicit $\sigma^2$ (predicts v, loss on x); `sigma_sqrt`, `cosmap` optional |
+| diffusers FLUX / Qwen-Image scripts | uniform | none (dynamic shift never takes effect) | none |
+| [diffusers Lumina2 script](https://github.com/huggingface/diffusers/blob/ffd566461df1ab130c46bee8b0131469bcc756ed/examples/dreambooth/train_dreambooth_lora_lumina2.py#L1380-L1417) | uniform | fixed 6, but reversed, so it pushes toward clean | none |
+| [kohya sd-scripts (FLUX)](https://github.com/kohya-ss/sd-scripts/blob/88ff6b5391e89822d0463df8769591273d0d28b1/library/flux_train_utils.py#L521-L587) | uniform by default; sigmoid, `flux_shift` optional | fixed 3 | `sigma_scaled` on by default; docs suggest turning it off |
+| [ai-toolkit](https://github.com/ostris/ai-toolkit/blob/89680b0e84a6aa0540d44b93025056b128369e54/toolkit/samplers/custom_flowmatch_sampler.py#L131-L145) | logit-normal(0,1) grid | none by default | bell table, off by default |
+| [x-flux](https://github.com/XLabs-AI/x-flux/blob/47495425dbed499be1e8e5a6e52628b07349cba2/train_flux_lora_deepspeed.py#L199-L271) | uniform on the shifted grid | fixed for 1024², about 3.16 | none |
+| [Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75) | logit-normal(0,1) | fixed 3 (same at 512 and 1024) | `sqrt(1+σ²)/σ` available, off by default |
+| [Qwen-Image (DiffSynth)](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/flow_match.py#L462-L472) | uniform grid index | training fixed $\mu=0.8$; inference dynamic | **bell, on by default** |
+| [Lumina-Image-2.0](https://github.com/Alpha-VLLM/Lumina-Image-2.0/blob/4a4d6f856115db07e8ae127280ebcc3d9f65004e/transport/transport.py#L111-L137) | logit-normal(0,1) | training dynamic ($\mu=1.15$ at 1024²); inference fixed 6 | none |
+| SD3 / SD3.5 (paper; [inference code](https://github.com/Stability-AI/sd3.5/blob/8565799a3b41eb0c7ba976d18375f0f753f56402/sd3_infer.py#L503-L530)) | logit-normal(0,1) | inference fixed 3 | not stated |
+| FLUX.1 ([inference code](https://github.com/black-forest-labs/flux/blob/802fb4713906133fcbd0d8dc5351620ca4773036/src/flux/sampling.py#L277-L305)) | no training code | inference dynamic, $\mu$ from 0.5 to 1.15 | not stated |
+| Z-Image / HiDream-I1 / HunyuanImage-2.1 | no training code | inference fixed 6 / 6 or 3 / 5 | not stated |
 
 </div>
+
+The diffusers Lumina2 script predicts the reversed $x-\epsilon$, which differs from v only in sign.
 
 ### A.2 Video models
 
 <div class="table-scroll" role="region" aria-label="Video models" tabindex="0">
 
-| Model | Sampling | Shift | Explicit weight | Prediction → target | Video-specific | Source |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Wan 2.1 (paper) | logit-normal | not stated | none | v | — | paper |
-| Wan 2.1/2.2 (DiffSynth) | uniform index on shift-5 grid, one t per step | static 5; official inference 5 or 12 | **bell, on by default** | v | TI2V first frame clean, t=0, no loss; 2.2 MoE experts trained separately, split at σ≈0.875 | [code](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/loss.py#L11-L32) |
-| HunyuanVideo-1.5 | logit-normal(0,1) | training static 3, validation 5 | none | v | I2V with probability 0.3; first frame still in the loss | [code](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755) |
-| Open-Sora 2.0 | logit-normal(0,1) | **dynamic**: res_lin(tokens)·$\sqrt T$, same in training and inference | none | v | condition frames still in the loss by default | [code](https://github.com/hpcaitech/Open-Sora/blob/7ad6a96a135feb81f755c84fb391818718f6beb2/scripts/diffusion/train.py#L384-L390) |
-| Open-Sora-Plan 1.3 | stratified uniform integer t | zero-terminal-SNR | **Min-SNR-5** | DDPM v-pred | averaged over non-padding frames | [code](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0491d5789c81105451710bbb2eae6ea63c4fe63c/opensora/train/train_t2v_diffusers.py#L754-L770) |
-| Open-Sora-Plan 1.5 | logit-normal(0,1) | dynamic (spatial tokens only) | none | v | — | [code](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0d7decfc3a9d50060afaae020614d4d4897c509b/mindspeed_mm/models/diffusion/opensoraplanv1_5_scheduler.py#L171-L187) |
-| LTX-2 | logit-normal(μ(tokens), 1), quantile-stretched, 10% uniform mixed in | dynamic, μ 0.95→2.05 | none | v | condition tokens at t=0 and excluded from the loss | [code](https://github.com/Lightricks/LTX-2/blob/c3a7efb18256cba2d76cc32f5b47811d7c9ad642/packages/ltx-trainer/src/ltx_trainer/timestep_samplers.py#L77-L134) |
-| CogVideoX | uniform integer t | logSNR shift (3 for 2B) | $1/(1-\bar\alpha)$, **cancels to plain v-MSE** | v-pred | I2V by channel concat | [code](https://github.com/zai-org/CogVideo/blob/7a1af7154511e0ce4e4be8d62faa8c5e5a3532d2/finetune/models/cogvideox_t2v/lora_trainer.py#L124-L174) |
-| Mochi 1 (fine-tuning) | uniform | none | none | $x-\epsilon$ | — | [code](https://github.com/genmoai/mochi/blob/15c9bad662df1fa3e7b53136423695b286484c08/demos/fine_tuner/train.py#L289-L373) |
-| Cosmos-Predict2 | $\log\sigma\sim\mathcal N(0,1)$ | video σ×√24 (about shift 4.9) | $(1+\sigma)^2/\sigma^2$, **cancels to plain v-MSE** | v | — | [code](https://github.com/nvidia-cosmos/cosmos-predict2/blob/661da4774b0ca41d082a0ecbeb47550bcf07e03f/cosmos_predict2/models/video2world_model.py#L440-L452) |
-| Cosmos-Predict2.5 | logit-normal(0,1) | static 5; code asserts dynamic is unsupported | asserted uniform | v | — | [code](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135) |
-| HunyuanVideo 1.0 | paper: logit-normal | inference 7 (17 under 20 steps) | none | v | — | paper |
-| MAGI-1 | paper: logit-normal(0, 0.5) + shift | about 70% of compute on the noisiest 30% | — | v | — | paper |
-| Movie Gen / Seedance 1.0 | paper: logit-normal; Seedance adds a resolution- and duration-dependent shift | — | — | v | — | paper |
+| Model | Sampling | Shift | Weight |
+| :--- | :--- | :--- | :--- |
+| Wan 2.1 (paper) | logit-normal | not stated | none |
+| [Wan 2.1/2.2 (DiffSynth)](https://github.com/modelscope/DiffSynth-Studio/blob/f690e468dcb7d4ca213581c5c6cb70a6b07847d0/diffsynth/diffusion/loss.py#L11-L32) | uniform index on a shift-5 grid, one t per step | training 5; official inference 5 or 12 | **bell, on by default** |
+| [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755) | logit-normal(0,1) | training 3, validation 5 | none |
+| [Open-Sora 2.0](https://github.com/hpcaitech/Open-Sora/blob/7ad6a96a135feb81f755c84fb391818718f6beb2/scripts/diffusion/train.py#L384-L390) | logit-normal(0,1) | dynamic: res_lin(tokens)·$\sqrt T$, same in training and inference | none |
+| [Open-Sora-Plan 1.3](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0491d5789c81105451710bbb2eae6ea63c4fe63c/opensora/train/train_t2v_diffusers.py#L754-L770) | stratified uniform integer t | zero-terminal-SNR schedule | **Min-SNR-5** |
+| [Open-Sora-Plan 1.5](https://github.com/PKU-YuanGroup/Open-Sora-Plan/blob/0d7decfc3a9d50060afaae020614d4d4897c509b/mindspeed_mm/models/diffusion/opensoraplanv1_5_scheduler.py#L171-L187) | logit-normal(0,1) | dynamic, spatial tokens only | none |
+| [LTX-2](https://github.com/Lightricks/LTX-2/blob/c3a7efb18256cba2d76cc32f5b47811d7c9ad642/packages/ltx-trainer/src/ltx_trainer/timestep_samplers.py#L77-L134) | logit-normal(μ(tokens), 1), quantile-stretched, 10% uniform mixed in | dynamic, μ from 0.95 to 2.05 | none |
+| [CogVideoX](https://github.com/zai-org/CogVideo/blob/7a1af7154511e0ce4e4be8d62faa8c5e5a3532d2/finetune/models/cogvideox_t2v/lora_trainer.py#L124-L174) | uniform integer t | logSNR shift (3 for 2B) | $1/(1-\bar\alpha)$, cancels to unweighted |
+| [Mochi 1 (fine-tuning)](https://github.com/genmoai/mochi/blob/15c9bad662df1fa3e7b53136423695b286484c08/demos/fine_tuner/train.py#L289-L373) | uniform | none | none |
+| [Cosmos-Predict2](https://github.com/nvidia-cosmos/cosmos-predict2/blob/661da4774b0ca41d082a0ecbeb47550bcf07e03f/cosmos_predict2/models/video2world_model.py#L440-L452) | $\log\sigma\sim\mathcal N(0,1)$ | video σ×√24, about shift 4.9 | $(1+\sigma)^2/\sigma^2$, cancels to unweighted |
+| [Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135) | logit-normal(0,1) | fixed 5; code asserts dynamic is unsupported | code asserts unweighted |
+| HunyuanVideo 1.0 (paper) | logit-normal | inference 7 (17 under 20 steps) | none |
+| MAGI-1 (paper) | logit-normal(0, 0.5) + shift | about 70% of training on the noisiest 30% | not stated |
+| Movie Gen / Seedance 1.0 (paper) | logit-normal | Seedance adjusts the shift by resolution and duration | not stated |
 
 </div>
+
+Prediction targets: Open-Sora-Plan 1.3 and CogVideoX use DDPM v-prediction, Mochi 1 predicts $x-\epsilon$, and the rest predict v. Video-specific handling:
+
+- Wan (DiffSynth): in TI2V the first frame stays clean (t=0) and is excluded from the loss; the two Wan 2.2 experts are split at σ≈0.875 and trained separately.
+- HunyuanVideo-1.5: I2V with probability 0.3, and the first frame still counts in the loss. Open-Sora 2.0's condition frames also count in the loss by default.
+- LTX-2: condition tokens are set to t=0 and excluded from the loss. Open-Sora-Plan 1.3 averages the loss over non-padding frames only. CogVideoX's I2V feeds the condition frame by channel concatenation.
 
 ### A.3 Research codebases and unified multimodal models
 
 <div class="table-scroll" role="region" aria-label="Research codebases and unified models" tabindex="0">
 
-| Model | Sampling | Shift | Explicit weight | Prediction → target (implicit weight) | Other | Source |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| EDM | $\ln\sigma\sim\mathcal N(-1.2,1.2^2)$ | — | $\lambda=1/c_\text{out}^2$ | effective weight 1 on the network output | — | [code](https://github.com/NVlabs/edm/blob/008a4e5316c8e3bfe61a62f874bddba254295afb/training/loss.py#L67-L79) |
-| EDM2 | $\ln\sigma\sim\mathcal N(-0.4,1.0)$ (512) | — | $\lambda/e^{u(\sigma)}+u$, $u$ learned | same as EDM | — | [code](https://github.com/NVlabs/edm2/blob/4bf8162f601bcc09472ce8a32dd0cbe8889dc8fc/training/training_loop.py#L29-L40) |
-| SiT | uniform | — | none | v | — | [code](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111) |
-| REPA | uniform by default; logit-normal(0,1) optional | — | none (the `--weighting` flag actually changes sampling) | v | REPA loss ×0.5 | [code](https://github.com/sihyun-yu/REPA/blob/67f714503e3892f993844aab088ffc5791c92613/loss.py#L56-L66) |
-| LightningDiT | logit-normal(0,1) | none | none | v + cosine loss | — | [code](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118) |
-| **JiT** | logit-normal, (−0.8, 0.8) in JiT's direction, i.e. (+0.8, 0.8) in σ | none; noise scaled up at high resolution | none | **x-prediction, v loss ⇒ $\|\Delta x\|^2/\max(\sigma,0.05)^2$** | — | [code](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63) |
-| RAE | truncated logit-normal(0,1) | $s=\sqrt{CHW/4096}\approx6.93$ | none | v | — | [code](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181) |
-| **SenseNova-U1/U1.5** | logit-normal, (−0.8, 0.8) in JiT's direction | off in launch scripts; noise ×$\sqrt{L/64}$ ≈ a $\ln c$ move | none (over time) | **x-prediction, v loss ⇒ $1/\sigma^2$** | per-token weight $1/\sqrt L$; noise-scale embedding | [code](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88) |
-| BAGEL | logit-normal(0,1) | code default: training 1, inference 3; paper: pretraining 1, continued training 4 | none | v | code CE:MSE = 1:1, paper 0.25:1 | [code](https://github.com/ByteDance-Seed/Bagel/blob/a2fa77dd8caeefc41e6607ae0ec17408d3f4ee9f/modeling/bagel/bagel.py#L190-L192) |
-| Show-o2 | logit-normal(0,1) | training fixed about 1.79; inference 3 | none | v | NTP loss coefficient 0.2 (stage 1) | [code](https://github.com/showlab/Show-o/blob/45a5a2de01d1ebd10cd5864d29310a76476cdf23/show-o2/transport/transport.py#L119-L139) |
-| OmniGen2 | logit-normal(0,1) | training dynamic per image (3.16 at 1024²); inference uses another formula | none | v | — | [code](https://github.com/VectorSpaceLab/OmniGen2/blob/18e6f9d5271b517fcb32e999f10df943ae9b8f20/omnigen2/transport/transport.py#L127-L156) |
-| BLIP3o | uniform | none | none | v | CE:diffusion = 1:1 | [code](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166) |
+| Model | Sampling | Shift | Weight |
+| :--- | :--- | :--- | :--- |
+| [EDM](https://github.com/NVlabs/edm/blob/008a4e5316c8e3bfe61a62f874bddba254295afb/training/loss.py#L67-L79) | $\ln\sigma\sim\mathcal N(-1.2,1.2^2)$ | — | $\lambda=1/c_\text{out}^2$, which is 1 on the network output |
+| [EDM2](https://github.com/NVlabs/edm2/blob/4bf8162f601bcc09472ce8a32dd0cbe8889dc8fc/training/training_loop.py#L29-L40) | $\ln\sigma\sim\mathcal N(-0.4,1.0)$ (512) | — | $\lambda/e^{u(\sigma)}+u$, $u$ learned |
+| [SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111) | uniform | — | none |
+| [REPA](https://github.com/sihyun-yu/REPA/blob/67f714503e3892f993844aab088ffc5791c92613/loss.py#L56-L66) | uniform by default; logit-normal(0,1) optional | — | none (the `--weighting` flag actually changes sampling) |
+| [LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118) | logit-normal(0,1) | none | none |
+| [**JiT**](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63) | logit-normal(0.8, 0.8) | none; noise scaled up at high resolution | **implicit $1/\max(\sigma,0.05)^2$** (predicts x, loss on v) |
+| [RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181) | truncated logit-normal(0,1) | $s=\sqrt{CHW/4096}\approx6.93$ | none |
+| [**SenseNova-U1/U1.5**](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88) | logit-normal(0.8, 0.8) | off in launch scripts; noise ×$\sqrt{L/64}$, about a logit move of $\ln c$ | **implicit $1/\sigma^2$** (same as JiT) |
+| [BAGEL](https://github.com/ByteDance-Seed/Bagel/blob/a2fa77dd8caeefc41e6607ae0ec17408d3f4ee9f/modeling/bagel/bagel.py#L190-L192) | logit-normal(0,1) | code default: training 1, inference 3; paper: pretraining 1, continued training 4 | none |
+| [Show-o2](https://github.com/showlab/Show-o/blob/45a5a2de01d1ebd10cd5864d29310a76476cdf23/show-o2/transport/transport.py#L119-L139) | logit-normal(0,1) | training fixed about 1.79; inference 3 | none |
+| [OmniGen2](https://github.com/VectorSpaceLab/OmniGen2/blob/18e6f9d5271b517fcb32e999f10df943ae9b8f20/omnigen2/transport/transport.py#L127-L156) | logit-normal(0,1) | training dynamic per image (3.16 at 1024²); inference uses another formula | none |
+| [BLIP3o](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166) | uniform | none | none |
 
 </div>
+
+In their own direction (t=1 clean), JiT and SenseNova write the sampling distribution as logit-normal(−0.8, 0.8); the table converts it to the σ direction. Other details: SenseNova weights each token's loss by $1/\sqrt L$ and adds a noise-scale embedding; LightningDiT adds a cosine loss; REPA's alignment loss has coefficient 0.5; BAGEL's code uses a text-to-image loss ratio of CE:MSE = 1:1, the paper 0.25:1; Show-o2's stage-1 text loss coefficient is 0.2; BLIP3o uses CE and diffusion loss at 1:1.
 
 ## References
 
