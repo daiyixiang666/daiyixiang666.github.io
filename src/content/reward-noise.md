@@ -216,7 +216,7 @@ This subsection was added after seeing the MNIST results. The analysis above pre
 
 The analysis above uses the $G\to\infty$ std. With a finite group, a group where every sample is correct has zero std, and its advantage is defined as zero, not infinity. Near $p=1$ almost every group is like this. Only groups with exactly one wrong sample push: they occur with probability about $G(1-p)$ and each pushes about $1/\sqrt G$. The total push is about $\sqrt G\,(1-p)$, the same order as the KL pull $\beta(1-p)(\theta-\theta_{\text{ref}})$, so there is a finite end point near $\theta\approx\theta_{\text{ref}}+\sqrt G/\beta$.
 
-Enumerating every possible group outcome at $G=16$ gives the exact expected update and the end point $p^*$:
+Enumerating every possible group outcome at $G=16$ gives the exact expected update and the end point $p^*$. To match the MNIST experiments in Section 7, this uses $p_{\text{ref}}=0.15$ (the base model's share of 3s) and the sample standard deviation within the group (dividing by $G-1$, the PyTorch default). The figure above uses $p_{\text{ref}}=0.1$, so the $G=\infty$ columns differ from it.
 
 <div class="table-scroll" role="region" aria-label="Finite G" tabindex="0">
 
