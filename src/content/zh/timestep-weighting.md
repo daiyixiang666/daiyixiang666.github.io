@@ -1,17 +1,17 @@
 ---
 tocDepth: 3
 title: "改采样，还是改权重"
-description: "扩散和 flow 模型训练时，可以通过 timestep 的采样分布或 loss 权重来强调某些噪声水平。两者在期望上等价，差别在梯度的二阶矩。本文推导这一点，用一个能算出最优解的玩具实验验证，并逐一查看 SD3、FLUX、Wan、HunyuanVideo、Open-Sora、JiT、BAGEL 等模型的训练代码是怎么做的。"
+description: "训练扩散和 flow 模型时，想让模型多学某些噪声水平，可以多抽它们，也可以给它们的 loss 乘更大的权重。两种办法平均下来一样，但用权重时梯度更抖。本文解释为什么，用一个能精确计算的小实验验证，并查看 SD3、FLUX、Wan、HunyuanVideo、Open-Sora、JiT、BAGEL 等模型的训练代码实际怎么做。"
 ---
 
-扩散模型和 flow 模型的训练循环里，每一步都要做两件事：抽一个噪声水平，算这个噪声水平上的回归误差。想让模型更重视某些噪声水平，有两个地方可以下手：
+训练扩散模型和 flow 模型时，每一步做的事情是：随机抽一个噪声水平，给干净图加上这么多噪声，让网络去还原，再算误差。如果你觉得某些噪声水平更重要，想让模型在那里多学一点，有两种办法：
 
-- **改采样**（timestep reweighting）：让这些噪声水平被抽到得更频繁。
-- **改权重**（loss reweighting）：照常抽样，抽到这些噪声水平时把 loss 乘大一点。
+- **改采样**（timestep reweighting）：让这些噪声水平被抽到的次数多一些。
+- **改权重**（loss reweighting）：抽样不变，抽到这些噪声水平时，把 loss 乘一个大一点的数。
 
-两种写法在代码里都很常见。SD3 用 logit-normal 分布抽 timestep；EDM 给每个噪声水平乘一个 $\lambda(\sigma)$；DiffSynth-Studio 训练 Wan 时两种同时用；CogVideoX 的代码里也有一行 `weights = 1 / (1 - alphas_cumprod)`，但它其实什么都没有改（第 2 节会解释）。
+两种办法在代码里都很常见。SD3 换了抽 timestep 的分布，属于改采样；EDM 给每个噪声水平的 loss 乘一个系数 $\lambda(\sigma)$，属于改权重；DiffSynth-Studio 训练 Wan 时两种一起用。还有些代码看起来改了权重，其实什么都没改，比如 CogVideoX 里的 `weights = 1 / (1 - alphas_cumprod)`，第 2 节会解释。
 
-这些写法在期望上是等价的，那为什么还会有区别？哪些设计是推导出来的，哪些是调出来的？
+本文想回答三个问题：这两种办法有没有区别？有的话，区别在哪？各个模型里的那些权重和分布，哪些是推出来的，哪些是试出来的？
 
 文中带框的是主要结论，推导默认折叠，点开可看。
 
@@ -19,42 +19,46 @@ description: "扩散和 flow 模型训练时，可以通过 timestep 的采样�
 
 **先说结论**
 
-1. 两种写法优化的是同一个目标，只依赖乘积 $p\cdot w$（[结论 1](#r1)）。
-2. 换一个空间算 MSE 就等于乘了一个依赖 $\sigma$ 的权重，读代码里的权重前要先换算到同一个空间（[结论 2](#r2)）。
-3. 权重的本职是对齐各噪声水平的梯度量级，大部分可以推出；采样分布的本职是分配算力，主要靠经验（[结论 3](#r3)）。shift 就是平移 logit 均值（[结论 4](#r4)）。
-4. 两者的区别只在梯度估计的二阶矩：用权重实现一个分布，梯度噪声大约是用采样实现的 $1/\text{ESS}$ 倍（[结论 5](#r5)）；Adam 下有效步长还会相应缩小（[结论 6](#r6)）。
-5. 玩具实验里，loss reweighting 恰好等价于把 batch 缩小到 ESS 倍，调学习率补不回来（[结论 7](#r7)）。所以能用采样实现的强调，就不要用权重实现。
+1. 两种办法优化的是同一个目标。真正起作用的是"抽样频率 × 权重"这个乘积，怎么拆成两部分不影响目标（[结论 1](#r1)）。
+2. 很多权重藏在网络的输出形式里：网络预测 x 还是预测 v，loss 就差一个随噪声水平变化的系数。读代码时要先换算清楚（[结论 2](#r2)）。
+3. 权重适合用来让各噪声水平的 loss 一样大，这部分大多能推出来；采样适合用来决定在哪些噪声水平上多花训练量，这部分主要靠实验（[结论 3](#r3)）。常见的 shift 操作，其实就是把抽样分布整体平移（[结论 4](#r4)）。
+4. 两种办法的差别在于梯度的随机波动。用权重时梯度更抖，抖的程度大约是用采样时的 $1/\text{ESS}$ 倍。ESS 是一个 0 到 1 之间的数，权重越不均匀它越小（[结论 5](#r5)）。用 Adam 时，这还会让每一步走得更短（[结论 6](#r6)）。
+5. 在一个能精确计算的小实验里，用权重的效果就等于把 batch 缩小到原来的 ESS 倍，调学习率也补不回来（[结论 7](#r7)）。所以想多学哪些噪声水平，应该改采样，不要改权重。
 
 </div>
 
-第 6 节用一个凸的玩具问题验证这些结论。在这个问题里，最优解和目标函数值都能精确算出。附录 A 列出了 30 多个开源模型训练代码里的实际做法，每条都附了固定 commit 的代码链接。
+第 6 节的小实验是一个凸问题，最优解能直接算出来，所以能精确测出训练离最优还差多少。附录 A 整理了 30 多个开源模型的训练代码实际怎么做，每条都附了固定到具体 commit 的代码链接。
 
-**记号。** 本文用 $\sigma\in[0,1]$ 表示噪声占比，$\sigma=1$ 是纯噪声：
+**记号。** 本文用 $\sigma\in[0,1]$ 表示噪声占多少，$\sigma=1$ 是纯噪声，$\sigma=0$ 是干净图：
 
 $$
 x_\sigma=(1-\sigma)\,x+\sigma\,\epsilon,\qquad v=\epsilon-x .
 $$
 
-这和 SD3、FLUX、diffusers 的约定一致。Wan 论文、JiT、SenseNova 等用 $t=1$ 表示干净图，读它们的代码时要换成 $\sigma=1-t$。附录 A 的表里标出了每个代码库的方向。
+其中 $x$ 是干净图，$\epsilon$ 是高斯噪声，$v$ 是 flow 模型要预测的"速度"。这和 SD3、FLUX、diffusers 的约定一致。Wan 论文、JiT、SenseNova 等反过来，用 $t=1$ 表示干净图，读它们的代码时要换成 $\sigma=1-t$。附录 A 的表里标了每个代码库用的是哪个方向。
 
-## 1. 同一个目标的两种写法
+## 1. 两种办法优化的是同一个目标
 
-把训练目标写成
+先把训练目标写出来。设 $p(\sigma)$ 是抽噪声水平用的分布，$w(\sigma)$ 是 loss 权重，$\ell_\theta(\sigma)$ 是噪声水平 $\sigma$ 上的平均误差：
 
 $$
 \mathcal L(\theta)=\mathbb E_{\sigma\sim p}\big[\,w(\sigma)\,\ell_\theta(\sigma)\,\big],\qquad
 \ell_\theta(\sigma)=\mathbb E_{x,\epsilon}\,\big\|f_\theta(x_\sigma,\sigma)-y\big\|^2 ,
 $$
 
-其中 $p$ 是采样分布，$w$ 是 loss 权重，$y$ 是回归目标。定义 $Z=\mathbb E_p[w]$ 和 $q(\sigma)=p(\sigma)w(\sigma)/Z$，就有
+其中 $f_\theta$ 是网络，$y$ 是它要预测的目标（比如 $v$）。
+
+把这个平均写成积分，可以看到 $p$ 和 $w$ 只以乘积的形式出现。所以可以把乘积 $p\,w$ 重新归一化成一个新的分布：令 $Z=\mathbb E_p[w]$ 为权重的平均值，$q(\sigma)=p(\sigma)w(\sigma)/Z$。$q$ 非负、积分为 1，是一个合法的概率分布，于是
 
 $$
 \mathcal L(\theta)=\int p(\sigma)w(\sigma)\,\ell_\theta(\sigma)\,d\sigma=Z\int q(\sigma)\,\ell_\theta(\sigma)\,d\sigma=Z\cdot\mathbb E_{\sigma\sim q}\big[\ell_\theta(\sigma)\big].
 $$
 
+也就是说，"按 $p$ 抽、乘权重 $w$"和"按 $q$ 抽、不乘权重"算的是同一个东西，只差一个常数 $Z$。
+
 <div class="key" id="r1">
 
-目标函数只依赖乘积 $p\cdot w$。“从 $p$ 抽样、乘 $w$”和“从 $q\propto p\,w$ 抽样、不加权”优化的是同一个函数，期望梯度只差一个常数 $Z$，所以最优解和期望更新方向都相同。
+训练目标只取决于"抽样分布 × 权重"这个乘积 $p\cdot w$。"按 $p$ 抽、乘 $w$"和"按 $q\propto p\,w$ 抽、不加权"优化的是同一个函数，平均梯度只差一个常数 $Z$，所以最优解相同，平均来看每一步也往同一个方向走。
 
 </div>
 
@@ -62,17 +66,19 @@ $Z$ 就是权重的平均值，它只影响梯度的整体大小。比如权重�
 
 这个结论不是新的。SD3 论文的式 (18) 就写了：从某个分布抽 timestep，等价于均匀抽 timestep 再乘一个权重。VDM（Kingma et al., 2021）和 Kingma & Gao（2023）从变分下界的角度得到了同样的结论：噪声调度不改变要优化的目标，只改变训练时梯度的噪声大小。
 
-既然目标一样，两种写法到底差在哪？差在每一步算出来的梯度有多"抖"。两种写法的梯度平均下来完全相同，但单步的随机波动大小不同，数学上就是梯度的二阶矩不同。第 5 节专门算这个。在那之前，先把代码里的"权重"看清楚，因为很多权重并不是看上去那样。
+既然目标一样，两种写法到底差在哪？差在每一步算出来的梯度有多"抖"。两种写法的梯度平均下来完全相同，但单步的随机波动大小不同，数学上就是梯度的二阶矩（梯度平方的平均值）不同。第 5 节专门算这个。在那之前，先把代码里的"权重"看清楚，因为很多权重并不是看上去那样。
 
-## 2. 参数化里藏着的权重
+## 2. 网络的输出形式里藏着权重
 
-网络可以预测 $\epsilon$、$x$ 或 $v$，三者之间是线性换算。若网络输出 $\hat v$，则
+这一节回答一个问题：代码里写的 loss 权重，就是实际起作用的权重吗？不一定，因为网络预测什么，也会带来权重。
+
+网络可以预测噪声 $\epsilon$、干净图 $x$ 或速度 $v$。知道其中一个，再加上当前输入 $x_\sigma$，就能算出另外两个。如果网络输出 $\hat v$，那么
 
 $$
-\hat x=x_\sigma-\sigma\hat v,\qquad \hat\epsilon=x_\sigma+(1-\sigma)\hat v ,
+\hat x=x_\sigma-\sigma\hat v,\qquad \hat\epsilon=x_\sigma+(1-\sigma)\hat v .
 $$
 
-于是同一个预测在三个空间里的误差满足
+于是同一个预测，分别在三个量上算误差，结果之间的关系是
 
 $$
 \|\hat x-x\|^2=\sigma^2\,\|\hat v-v\|^2,\qquad
@@ -85,9 +91,9 @@ $$
 
 </details>
 
-下面三个例子都来自真实代码。
+也就是说，网络输出的是同一个东西，在 $x$ 上算 MSE，就等于在 $v$ 上算 MSE 再乘 $\sigma^2$。换一个量算误差，就相当于加了一个随 $\sigma$ 变化的权重。下面三个例子都来自真实代码。
 
-**x 预测，v 空间算 loss。** JiT（Li & He, 2025）让网络直接输出 $\hat x$，再换算成 $\hat v=(\hat x-x_\sigma)/\sigma$ 去和 $v$ 比较：
+**网络预测 x，在 v 上算 loss。** JiT（Li & He, 2025）让网络直接输出干净图 $\hat x$，再换算成 $\hat v=(\hat x-x_\sigma)/\sigma$，和真实的 $v$ 比：
 
 ```python
 x_pred = self.net(z, t.flatten(), labels_dropped)
@@ -95,18 +101,18 @@ v_pred = (x_pred - z) / (1 - t).clamp_min(self.t_eps)   # JiT 里 1 - t 就是 �
 loss = (v - v_pred) ** 2
 ```
 
-按上面的换算，这相当于给 x-MSE 乘了 $1/\sigma^2$，σ 越小放大越多，σ→0 时会趋于无穷。代码用 `clamp_min(t_eps)` 把分母截在 0.05 以上，所以放大倍数最多是 $1/0.05^2=400$。SenseNova-U1/U1.5 的生成损失几乎逐行沿用了这个写法。这个权重有明确的理由：$\sigma\to0$ 时 $x_\sigma\approx x$，x 误差天然趋于零，不放大的话，模型学不到最后一点细节。
+按上面的换算，这相当于给 x 上的误差乘了 $1/\sigma^2$，σ 越小放大越多，σ→0 时会趋于无穷。代码用 `clamp_min(t_eps)` 把分母截在 0.05 以上，所以放大倍数最多是 $1/0.05^2=400$。SenseNova-U1/U1.5 的生成 loss 几乎逐行照搬了这个写法。为什么要放大？σ 很小时，输入 $x_\sigma$ 已经几乎就是干净图，x 上的误差本来就很小。不放大的话，这些噪声水平对训练几乎没有贡献，模型学不到最后那点细节。
 
-**v 预测，x 空间算 loss。** diffusers 的 SD3 训练脚本默认 `precondition_outputs=1`：把网络输出的 $\hat v$ 换成 $x_\sigma-\sigma\hat v$，再和 $x$ 比较。按上面的换算，这等于给 v-MSE 乘了 $\sigma^2$。这个权重没有写在任何 `weighting` 变量里，但默认就开着。
+**网络预测 v，在 x 上算 loss。** diffusers 的 SD3 训练脚本默认 `precondition_outputs=1`：先把网络输出的 $\hat v$ 换成 $\hat x=x_\sigma-\sigma\hat v$，再和 $x$ 比。按上面的换算，这等于给 v 上的误差乘了 $\sigma^2$，噪声越少的地方权重越小。这个权重不在任何叫 `weighting` 的变量里，但默认就是开着的。
 
-**看起来是权重，其实抵消了。** CogVideoX 的微调代码用 DDPM 的 v-prediction，把网络输出换成 $\hat x_0$ 后计算
+**看起来加了权重，其实抵消了。** CogVideoX 的微调代码里，网络预测 v（DDPM 风格的 v-prediction）。代码先把输出换成干净图 $\hat x_0$，再算
 
 ```python
 weights = 1 / (1 - alphas_cumprod[timesteps])
 loss = torch.mean((weights * (latent_pred - latent) ** 2).reshape(batch_size, -1), dim=1)
 ```
 
-在 VP 路径上，$\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$，所以 $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$。乘上 $1/(1-\bar\alpha)$ 之后，恰好是不加权的 v-MSE。NVIDIA Cosmos-Predict2 的 $(1+\sigma)^2/\sigma^2$ 也是同样的情况：它乘在 $\hat x_0$ 误差上，正好抵消换算因子。
+DDPM 的加噪方式（VP 路径）里，$\bar\alpha$ 表示干净信号所占的比例。在这种加噪方式下，$\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$，所以 $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$。乘上 $1/(1-\bar\alpha)$ 之后，正好变回不加权的 v 误差。NVIDIA Cosmos-Predict2 的 $(1+\sigma)^2/\sigma^2$ 也是这样：它乘在 $\hat x_0$ 的误差上，正好抵消换算带来的系数。
 
 <details class="derive"><summary>推导：VP 路径上的换算</summary>
 
@@ -122,23 +128,25 @@ $$
 
 <div class="key" id="r2">
 
-换一个空间算 MSE，就等于乘了一个依赖 $\sigma$ 的权重：x 误差是 v 误差乘 $\sigma^2$，ε 误差是 v 误差乘 $(1-\sigma)^2$。读代码里的权重之前，要先把 loss 换算到同一个空间（比如 v 误差），否则容易把参数化的换算当成设计选择，或者漏掉藏在参数化里的真实权重。
+在不同的量上算 MSE，等于乘了一个随 $\sigma$ 变化的权重：x 上的误差 = v 上的误差 × $\sigma^2$，ε 上的误差 = v 上的误差 × $(1-\sigma)^2$。读代码里的权重之前，先把 loss 都换算到同一个量上（比如 v），再看它到底加了什么权重。不然容易把单纯的换算当成设计，或者漏掉藏在换算里的真实权重。
 
 </div>
 
-## 3. 权重的本职：对齐量级
+## 3. 权重适合做什么：让各噪声水平的 loss 一样大
 
-既然权重和采样在期望上可以互换，为什么还需要权重？因为它能做一件采样做不到的事：**改变单个样本梯度的大小**。
+第 1 节说权重和采样可以互换，那为什么还需要权重？因为有一件事只有权重能做：改变每个样本梯度的大小。采样只能决定某个噪声水平出现得多还是少，不能改变它出现时梯度有多大。
 
-EDM（Karras et al., 2022）是第一个把这件事说清楚的。它的去噪器写成 $D=c_\text{skip}(\sigma)\,x+c_\text{out}(\sigma)\,F_\theta$，loss 权重取
+为什么要改梯度的大小？所有噪声水平共用同一个网络。如果某个噪声水平的 loss 天然比别的大 100 倍，它的梯度也会大很多，训练就会被它主导，其他噪声水平几乎学不到东西。权重可以把这些 loss 拉到同一个量级。
+
+EDM（Karras et al., 2022）最早把这件事讲清楚。注意 EDM 里的 $\sigma$ 是噪声的标准差，取值不限于 $[0,1]$。它把去噪器写成 $D=c_\text{skip}(\sigma)\,x+c_\text{out}(\sigma)\,F_\theta$，其中 $F_\theta$ 是网络本身的输出，$c_\text{skip}$ 和 $c_\text{out}$ 是两个随 $\sigma$ 变化的系数，$\sigma_\text{data}$ 是数据的标准差。loss 权重取
 
 $$
 \lambda(\sigma)=\frac{\sigma^2+\sigma_\text{data}^2}{(\sigma\,\sigma_\text{data})^2}=\frac{1}{c_\text{out}(\sigma)^2}.
 $$
 
-于是 $\lambda\cdot c_\text{out}^2=1$，网络原始输出 $F_\theta$ 上的有效权重恒为 1。论文的理由是，这样在训练开始时各噪声水平的 loss 量级相当。这本质上是**预条件**：让每个噪声水平对共享参数的拉力处在同一个量级。
+这样 $\lambda\cdot c_\text{out}^2=1$，换算到网络本身的输出 $F_\theta$ 上，每个噪声水平的权重都是 1。论文的说法是，这能让训练刚开始时各噪声水平的 loss 大小差不多。这种做法常被叫做"预条件"（preconditioning），意思是优化之前先把问题的尺度调平。
 
-EDM2（Karras et al., 2024）指出，这种平衡只在初始化时成立。训练开始以后，各噪声水平的梯度大小会以不受控的方式漂移。它的修正是给每个 $\sigma$ 学一个不确定度 $u(\sigma)$，loss 变成 $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$。最优时 $e^{u}$ 等于该噪声水平的平均加权 loss，相当于把每个噪声水平的 loss 归一化。EDM2 还把 Adam 的 $\beta_2$ 从 0.999 降到 0.99，理由是让 Adam 更快适应梯度大小的变化。第 5 节会再回到这一点。
+EDM2（Karras et al., 2024）发现，这种平衡只在训练开始时成立。训练一段时间后，各噪声水平的 loss 会各自变大变小，又不平了。它的办法是给每个 $\sigma$ 再学一个数 $u(\sigma)$，loss 改成 $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$。学到最优时，$e^{u}$ 正好等于这个噪声水平当前的平均 loss，于是每个噪声水平的 loss 都被除以它自己的大小，一直保持在 1 附近。EDM2 还把 Adam 的 $\beta_2$ 从 0.999 调到 0.99。$\beta_2$ 决定 Adam 对梯度大小记忆多久，调小它是为了让 Adam 更快跟上梯度大小的变化。第 5 节会再讲到这一点。
 
 <details class="derive"><summary>推导：为什么 e^u 会等于平均 loss</summary>
 
@@ -146,39 +154,39 @@ EDM2（Karras et al., 2024）指出，这种平衡只在初始化时成立。训
 
 </details>
 
-在 rectified flow 里，v-loss 本身就做了这件事。$v=\epsilon-x$，而 $\epsilon$ 与 $x$ 独立，所以
+在 rectified flow 里，用 $v$ 作预测目标，本身就做到了这件事。$v=\epsilon-x$，噪声 $\epsilon$ 和图像 $x$ 互相独立，所以 $v$ 的方差是两者方差之和：
 
 $$
-\operatorname{Var}(v)=\operatorname{Var}(\epsilon)+\operatorname{Var}(x),
+\operatorname{Var}(v)=\operatorname{Var}(\epsilon)+\operatorname{Var}(x).
 $$
 
-与 $\sigma$ 无关，回归目标在所有噪声水平上尺度相同。这解释了为什么附录 A 里几乎所有 flow-matching 代码库都令 $w=1$：目标尺度已经对齐了，没有必要再加权重。JiT 和 SenseNova 的 $1/\sigma^2$ 也可以从这个角度理解：它把 x 预测的误差换算回尺度恒定的 v 空间。
+这和 $\sigma$ 无关。不管噪声水平是多少，要预测的东西大小都一样，loss 自然在同一个量级。这就是为什么附录 A 里几乎所有 flow matching 代码都令 $w=1$：尺度已经对齐，没必要再加权重。JiT 和 SenseNova 的 $1/\sigma^2$ 也是同一个道理：它把 x 上的误差换算回大小恒定的 v 上。
 
 <div class="key" id="r3">
 
-loss 权重的本职是让各噪声水平的梯度量级相当（预条件）。它应该取什么，由参数化和回归目标的尺度决定，大部分可以推导。rectified flow 的 v 目标尺度本来就与 $\sigma$ 无关，所以通常令 $w=1$。
+loss 权重适合用来让各噪声水平的梯度大小相当。它该取多少，由网络预测什么、预测目标有多大决定，大部分可以推出来。rectified flow 的 v 目标大小本来就和 $\sigma$ 无关，所以通常取 $w=1$。
 
 </div>
 
-## 4. 采样的本职：分配算力
+## 4. 采样适合做什么：决定在哪里多花训练量
 
-量级对齐以后，各噪声水平的梯度大小相当，但它们并不同样值得学：
+loss 大小对齐以后，各噪声水平的梯度差不多大，但它们并不同样值得学：
 
-- $\sigma$ 很小时，$x_\sigma\approx x$，网络几乎只要做恒等映射，没什么可学的。
-- $\sigma$ 很大时，最优预测接近数据均值，信息量也很少。
-- 中间段决定构图和语义，loss 的可下降空间最大。
+- $\sigma$ 很小时，输入几乎就是干净图，网络基本照抄输入就行，没什么可学的。
+- $\sigma$ 很大时，输入几乎全是噪声，网络能给出的最好预测接近所有数据的平均，能学的也不多。
+- 中间那一段决定了构图和内容，loss 还有很大的下降空间。
 
-EDM 论文的图 5a 给出了直接的观察：训练后 loss 只在中间段的 $\sigma$ 上明显下降，于是它把 $\ln\sigma$ 的采样分布拟合到这一段，即 $\ln\sigma\sim\mathcal N(-1.2,\,1.2^2)$。SD3 系统比较了 uniform、logit-normal、mode 和 cosmap 几种采样分布，rf/lognorm(0, 1) 综合排名最好。这些参数是**调出来的**：有道理支撑，但没有闭式解。
+所以应该把更多训练样本分给中间段。EDM 论文的图 5a 直接验证了这一点：训练后 loss 只在中间段明显下降，于是 EDM 让 $\ln\sigma$ 服从正态分布 $\mathcal N(-1.2,\,1.2^2)$，正好覆盖这一段。SD3 比较了均匀分布、logit-normal 等几种抽样分布，logit-normal(0, 1) 综合效果最好。logit-normal 的意思是：先抽一个服从正态分布的数 $u$，再用 sigmoid 把它压到 0 和 1 之间，$\sigma=1/(1+e^{-u})$。它两头少、中间多。这些分布和参数都是实验试出来的：有道理支撑，但没有公式能直接算出来。
 
-### 4.1 shift 就是平移 logit 均值
+### 4.1 shift 就是把分布整体平移
 
-几乎所有现代代码都会在采样之后再做一次 shift：
+几乎所有现代代码在抽完 $\sigma$ 以后，还会再做一次 shift：
 
 $$
 \operatorname{shift}_s(\sigma)=\frac{s\,\sigma}{1+(s-1)\,\sigma}.
 $$
 
-它看起来是一个额外的非线性变换，但在 logit 空间里只是平移：
+$s>1$ 时，它把 $\sigma$ 往 1（纯噪声）那边推。这个公式看起来复杂，但换到 logit 坐标下就很简单。logit 是 sigmoid 的反函数，$\operatorname{logit}\sigma=\ln\big(\sigma/(1-\sigma)\big)$，它把 0 到 1 之间拉伸成整条实数轴。在这个坐标下，shift 只是加了一个常数：
 
 $$
 \operatorname{logit}\big(\operatorname{shift}_s(\sigma)\big)=\operatorname{logit}\sigma+\ln s .
@@ -196,24 +204,26 @@ $$
 
 </details>
 
+logit-normal 在 logit 坐标下就是一个正态分布，给它加一个常数，就是把这个正态分布平移。
+
 <div class="key" id="r4">
 
-shift $s$ 在 logit 空间里是平移 $\ln s$：logit-normal$(m,\,\text{std})$ 经过 shift $s$ 之后就是 logit-normal$(m+\ln s,\,\text{std})$。shift 和 logit 均值是同一个旋钮。
+shift $s$ 在 logit 坐标下就是平移 $\ln s$：logit-normal$(m,\,\text{std})$ 经过 shift $s$ 后变成 logit-normal$(m+\ln s,\,\text{std})$。调 shift 和调 logit-normal 的均值是同一回事。
 
 </div>
 
-FLUX.1 Kontext 技术报告的附录 A.2 也写明了这一点。FLUX 的动态 shift 就是 $s=e^\mu$。
+FLUX.1 Kontext 技术报告的附录 A.2 也写了这一点。FLUX 的"动态 shift"就是 $s=e^\mu$。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-shift-mobile.svg" /><img src="/figures/tw-shift.svg" alt="左图：logit-normal(0,1) 在噪声水平 σ 上的密度，以及 shift 3 和 shift 8 之后的密度，后两者依次向纯噪声一端集中。右图：同样三个分布画在 logit σ 轴上，是三条形状相同、只是平移了 ln 3 和 ln 8 的高斯曲线。" width="1200" height="403" loading="lazy" /></picture>
-<figcaption>shift 在 σ 轴上看是把分布推向噪声端，在 logit 轴上看只是把高斯平移 ln s。</figcaption>
+<figcaption>在 σ 轴上看，shift 把分布推向噪声端；在 logit 轴上看，它只是把正态分布平移 ln s。</figcaption>
 </figure>
 
-### 4.2 分辨率和帧数：三种写法，一个旋钮
+### 4.2 分辨率和帧数：三种写法，效果一样
 
-分辨率越高，相邻像素越冗余，同一个 $\sigma$ 下图像越“看得清”，所以需要更多噪声。SD3 用一个常数图像的论证推出：分辨率从 $n$ 个像素变到 $m$ 个像素时，shift 应取 $\sqrt{m/n}$。从 256² 到 1024² 理论值是 4，论文实际用的是 3。
+分辨率越高，需要的噪声越多。原因是高分辨率图像里相邻像素很像，加同样多的噪声，把周围像素平均一下，还是很容易看出原图。SD3 用一张所有像素颜色都相同的图推出：像素数从 $n$ 变到 $m$ 时，shift 应取 $\sqrt{m/n}$。从 256² 到 1024²，理论值是 4，论文实际用的是 3。
 
-<details class="derive"><summary>推导：常数图像论证</summary>
+<details class="derive"><summary>推导：所有像素相同的图</summary>
 
 设图像所有像素都等于同一个值 $c$。每个像素的观测是 $z_i=(1-\sigma)c+\sigma\epsilon_i$，用 $n$ 个像素的平均估计 $c$，误差的标准差是 $\dfrac{\sigma}{(1-\sigma)\sqrt n}$。要让 $m$ 个像素时的不确定性和 $n$ 个像素时一样，需要
 
@@ -225,55 +235,55 @@ $$
 
 </details>
 
-附录 A 里的代码把同一个想法写成了三种形式：
+附录 A 里的代码把这个想法写成了三种形式：
 
-- **直接 shift**：SD3/SD3.5 静态 3；FLUX 推理按 token 数线性插值 $\mu$（256 token 时 0.5，4096 token 时 1.15，即 $s$ 从 1.65 到 3.16）；Open-Sora 2.0 训练时用 $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$，把帧数也算进去；LTX-2 按总 token 数调 logit 均值。
-- **放大噪声**：JiT 和 SenseNova 不做 shift，而是把噪声乘一个系数 $c$：$(1-\sigma)x+c\,\sigma\epsilon$。信号与噪声幅度之比从 $(1-\sigma)/\sigma$ 变成 $(1-\sigma)/(c\sigma)$，SNR 除以 $c^2$，相当于 $\sigma/(1-\sigma)$ 乘 $c$，即 logit 均值移动 $\ln c$。SenseNova 发布的启动脚本里取 $c=\sqrt{L/64}$，$L$ 是图像 token 数。它的基础采样分布沿用 JiT：在 JiT 的方向（$t=1$ 为干净）上是 logit-normal(−0.8, 0.8)。$L=4096$ 时 $c=8$，相当于把 logit 均值再向噪声端平移 $\ln 8\approx2.08$，变成 −2.88，采样到的干净占比中位数只有约 0.05。区别在于网络输入的幅值也变了，所以 SenseNova 额外加了一个 noise-scale embedding 告诉网络当前的 $c$。
-- **缩放 $\sigma$**：Cosmos-Predict2 对视频把 EDM 的 $\sigma$ 乘以 $\sqrt{24}$，等价于 shift 约 4.9。
+- **直接 shift**：SD3/SD3.5 固定用 3；FLUX 推理时按 token 数线性插值 $\mu$（256 个 token 时 0.5，4096 个 token 时 1.15，即 $s$ 从 1.65 到 3.16）；Open-Sora 2.0 训练时用 $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$，把帧数 $T$ 也算进去；LTX-2 按总 token 数调 logit 均值。
+- **放大噪声**：JiT 和 SenseNova 不做 shift，而是把噪声乘一个系数 $c$：$(1-\sigma)x+c\,\sigma\epsilon$。噪声变成 $c$ 倍，相当于 $\sigma/(1-\sigma)$ 乘了 $c$，在 logit 坐标下就是平移 $\ln c$，和 shift $c$ 效果相同。SenseNova 发布的启动脚本里 $c=\sqrt{L/64}$，$L$ 是图像 token 数。它的基础抽样分布沿用 JiT：在 JiT 的方向（$t=1$ 为干净）上是 logit-normal(−0.8, 0.8)。$L=4096$ 时 $c=8$，logit 均值再往噪声那边移 $\ln 8\approx2.08$，变成 −2.88，抽到的样本里干净图所占比例的中位数只有约 0.05。和 shift 不同的是，放大噪声也会改变网络输入的大小，所以 SenseNova 额外加了一个 embedding，告诉网络当前的 $c$ 是多少。
+- **缩放 $\sigma$**：Cosmos-Predict2 处理视频时把 EDM 的 $\sigma$ 乘以 $\sqrt{24}$，效果约等于 shift 4.9。
 
-Wan 2.2 的 MoE 是这个思路的极端形式：高噪声专家和低噪声专家在 $\sigma$ 轴上一刀切开，各自只在自己那一段上训练，也就是两个截断的采样分布。
+Wan 2.2 用了两个专家网络（MoE），把这个思路推到了头：一个专门处理噪声多的那一段，一个专门处理噪声少的那一段，在 $\sigma$ 轴上一刀切开，各自只在自己那段上训练。相当于每个专家用一个截断的抽样分布。
 
-**这一层主要靠经验**：分布的形状和参数都是对比实验选出来的，推导只给出方向和大致的量级。
+这一部分主要靠实验：分布的形状和参数是对比实验选出来的，推导只能告诉你往哪个方向调、大概调多少。
 
-## 5. 期望之外：二阶矩
+## 5. 两种办法的真正区别：梯度的波动
 
-现在回到第 1 节留下的问题。期望梯度相同，两种写法的区别在哪里？
+第 1 节说两种办法的平均梯度一样。这一节算它们每一步的梯度波动有多大。
 
-### 5.1 两个估计量的方差
+### 5.1 用权重时，梯度更抖
 
-记单个样本、未加权的梯度为 $g_\theta(\sigma)$（它还依赖随机的 $x$ 和 $\epsilon$），并令 $r(\sigma)^2=\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2$，即噪声水平 $\sigma$ 处梯度的均方大小。两种写法的单样本二阶矩分别是
+先定义几个量。记单个样本、不乘权重时的梯度为 $g_\theta(\sigma)$（它还取决于随机抽到的 $x$ 和 $\epsilon$）。令 $r(\sigma)^2=\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2$，可以理解为噪声水平 $\sigma$ 上梯度有多大。
+
+为了比较波动，看单个样本梯度平方的平均值，也就是二阶矩。在最优解附近，平均梯度是 0，二阶矩就等于方差，它决定了训练到最后会在最优解附近抖得多厉害。两种办法的二阶矩分别是
 
 $$
 \begin{aligned}
-\text{A：从 } q \text{ 抽样，乘 } Z\quad &M_A=Z^2\,\mathbb E_{q}[r^2]=Z\,\mathbb E_p[w\,r^2],\\
-\text{B：从 } p \text{ 抽样，乘 } w\quad &M_B=\mathbb E_p[w^2\,r^2].
+\text{A：按 } q \text{ 抽，乘 } Z\quad &M_A=Z^2\,\mathbb E_{q}[r^2]=Z\,\mathbb E_p[w\,r^2],\\
+\text{B：按 } p \text{ 抽，乘 } w\quad &M_B=\mathbb E_p[w^2\,r^2].
 \end{aligned}
 $$
 
 <details class="derive"><summary>推导</summary>
 
-A 的单样本估计量是 $Z\,g_\theta(\sigma)$，$\sigma\sim q$，所以 $M_A=Z^2\,\mathbb E_q[r^2]=Z^2\int\frac{p\,w}{Z}r^2=Z\,\mathbb E_p[w\,r^2]$。B 的估计量是 $w(\sigma)\,g_\theta(\sigma)$，$\sigma\sim p$，所以 $M_B=\mathbb E_p[w^2r^2]$。两者的期望都是 $\mathbb E_p[w\,\nabla\ell]$。
+A 的单样本梯度是 $Z\,g_\theta(\sigma)$，$\sigma\sim q$，所以 $M_A=Z^2\,\mathbb E_q[r^2]=Z^2\int\frac{p\,w}{Z}r^2=Z\,\mathbb E_p[w\,r^2]$。B 的单样本梯度是 $w(\sigma)\,g_\theta(\sigma)$，$\sigma\sim p$，所以 $M_B=\mathbb E_p[w^2r^2]$。两者的平均值都是 $\mathbb E_p[w\,\nabla\ell]$。
 
 </details>
 
-在最优解附近，平均梯度为零，二阶矩就是方差，它决定了 SGD 最后的噪声水平。
-
-如果 $r(\sigma)$ 不怎么随 $\sigma$ 变化，那么
+如果各噪声水平的梯度大小 $r(\sigma)$ 差不多，两者之比就是
 
 $$
 \frac{M_B}{M_A}=\frac{\mathbb E_p[w^2]}{\mathbb E_p[w]^2}=\frac{1}{\text{ESS}},\qquad
 \text{ESS}=\frac{(\mathbb E_p w)^2}{\mathbb E_p[w^2]}\le1 .
 $$
 
-ESS 是重要性采样里的有效样本比例。权重越不均匀，ESS 越小，同样 batch 大小下的梯度噪声越大。均匀采样再乘 logit-normal(0, 1) 的密度作权重，ESS 是 0.78；目标分布越尖，ESS 越小：SD3 加 shift 3 时是 0.56，SenseNova 在 $L=1024$ 时等价的分布只有 0.23。
+ESS（effective sample size，有效样本比例）来自重要性采样，是一个 0 到 1 之间的数，衡量权重有多均匀。权重全都一样时 ESS = 1；权重越不均匀，ESS 越小，梯度越抖。举几个例子：均匀抽样、再用 logit-normal(0, 1) 的密度作权重，ESS 是 0.78。目标分布越集中，ESS 越小：SD3 加 shift 3 时是 0.56，SenseNova 在 $L=1024$ 时对应的分布只有 0.23。
 
 <div class="key" id="r5">
 
-用权重实现一个分布（B），单样本梯度的二阶矩是用采样实现（A）的约 $1/\text{ESS}$ 倍，其中 $\text{ESS}=(\mathbb E_pw)^2/\mathbb E_p[w^2]\le1$。这在各噪声水平梯度大小 $r(\sigma)$ 相近时成立。
+用权重实现一个分布（B），单个样本梯度的二阶矩大约是用采样实现（A）的 $1/\text{ESS}$ 倍，其中 $\text{ESS}=(\mathbb E_pw)^2/\mathbb E_p[w^2]\le1$，权重越不均匀越小。这在各噪声水平梯度大小 $r(\sigma)$ 差不多时成立。
 
 </div>
 
-但"把权重全部挪进采样"也不是最优的。在所有无偏的采样分布 $\tilde q$ 中，二阶矩最小的是
+那把权重全部挪进采样，是不是就最好？也不完全是。如果允许任意选抽样分布 $\tilde q$（再乘相应的权重，保证平均梯度不变），波动最小的选择是
 
 $$
 \tilde q^{\,*}(\sigma)\ \propto\ p(\sigma)\,w(\sigma)\,r(\sigma),\qquad M^*=\big(\mathbb E_p[w\,r]\big)^2 .
@@ -281,33 +291,33 @@ $$
 
 <details class="derive"><summary>推导</summary>
 
-从 $\tilde q$ 抽样、乘 $p\,w/\tilde q$ 的估计量是无偏的，二阶矩为
+从 $\tilde q$ 抽样、乘 $p\,w/\tilde q$，平均梯度不变，二阶矩为
 
 $$
 M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
 $$
 
-由 Cauchy–Schwarz，$\big(\int p\,w\,r\big)^2=\big(\int\frac{p\,w\,r}{\sqrt{\tilde q}}\sqrt{\tilde q}\big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\cdot\int\tilde q=M(\tilde q)$，当 $\tilde q\propto p\,w\,r$ 时取等。A 和 B 都是这个估计量的特例（$\tilde q=q$ 和 $\tilde q=p$），所以 $M^*\le M_A$，$M^*\le M_B$。
+由 Cauchy–Schwarz 不等式，$\big(\int p\,w\,r\big)^2=\big(\int\frac{p\,w\,r}{\sqrt{\tilde q}}\sqrt{\tilde q}\big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\cdot\int\tilde q=M(\tilde q)$，当 $\tilde q\propto p\,w\,r$ 时取等号。A 和 B 都是它的特例（$\tilde q=q$ 和 $\tilde q=p$），所以 $M^*\le M_A$，$M^*\le M_B$。
 
 </details>
 
-最优分布还要乘上各噪声水平的梯度大小 $r(\sigma)$，而通常的 loss 权重设计都不考虑这一项。只有 $r$ 近似为常数时，A 才是最优的。
+也就是说，最理想的抽样分布还要再乘上各噪声水平的梯度大小 $r(\sigma)$：梯度大的地方多抽，梯度小的地方少抽。常见的权重设计都不考虑这一项。只有 $r$ 在各噪声水平上差不多时，A 才是最好的。
 
-历史上的证据都指向同一个方向：
+以往的论文都支持这个结论：
 
-- Improved DDPM（Nichol & Dhariwal, 2021）直接优化变分下界时噪声太大，于是按 $p_t\propto\sqrt{\mathbb E[L_t^2]}$ 对 timestep 做重要性采样，权重随之变成 $1/p_t$。
-- Song et al.（2021）的似然加权训练中，均匀抽样再乘权重时 loss 方差是 98.48；改成按权重抽样后降到 0.068（CIFAR-10）。
-- Hang et al.（2024）的附录 A.6 做了最直接的对比：同一个 Cosine-Ply 分布，用来采样时 FID-10K 是 **7.98**，改写成 loss 权重是 **8.88**。
-- Kim et al.（2025）测得不同 timestep 的梯度方差相差可达约 100 倍，与上面最优分布里 $r(\sigma)$ 的作用一致。
+- Improved DDPM（Nichol & Dhariwal, 2021）发现，直接优化 DDPM 理论推出的那个带权重的目标（变分下界）时，梯度噪声太大。于是按 $p_t\propto\sqrt{\mathbb E[L_t^2]}$ 抽 timestep，再乘 $1/p_t$ 保证平均不变，相当于把权重挪进了采样。
+- Song et al.（2021）在 CIFAR-10 上训练时，均匀抽样再乘权重，loss 的方差是 98.48；改成按权重抽样，降到 0.068。
+- Hang et al.（2024）的附录 A.6 做了最直接的对比：同一个 Cosine-Ply 分布，用来抽样时 FID-10K 是 7.98，改成 loss 权重是 8.88（越低越好）。
+- Kim et al.（2025）测到不同 timestep 的梯度方差最多相差约 100 倍，说明上面最优分布里的 $r(\sigma)$ 在真实模型里确实差别很大。
 
-### 5.2 一个真实的例子：两种重加权在同一个轴上打架
+### 5.2 实际例子：采样和权重互相抵消
 
-DiffSynth-Studio 是 ModelScope 的训练框架，也是 Wan 和 Qwen-Image 事实上的训练代码（官方仓库只有推理代码）。它训练 Wan 时两种手段同时开着：
+DiffSynth-Studio 是 ModelScope 的训练框架。Wan 和 Qwen-Image 的官方仓库只有推理代码，大家训练这两个模型时基本都用它。它训练 Wan 时两种办法同时开着：
 
 ```python
 # diffsynth/diffusion/flow_match.py：网格先做 shift 5
 sigmas = shift * sigmas / (1 + (shift - 1) * sigmas)
-# 再定义一个钟形权重，两端为 0，均值为 1
+# 再定义一个钟形权重，两端为 0，平均为 1
 y = torch.exp(-2 * ((x - steps / 2) / steps) ** 2)
 bsmntw_weighing = (y - y.min()) * (steps / (y - y.min()).sum())
 # diffsynth/diffusion/loss.py：均匀抽一个网格下标，loss 乘权重
@@ -315,69 +325,69 @@ timestep_id = torch.randint(min_timestep_boundary, max_timestep_boundary, (1,))
 loss = loss * pipe.scheduler.training_weight(timestep)
 ```
 
-在 shift 5 的网格上均匀抽下标，相当于 $u\sim U(0,1)$、$\sigma=5u/(1+4u)$。反解得 $u=\sigma/(5-4\sigma)$，$du/d\sigma=5/(5-4\sigma)^2$，所以采样密度是 $p(\sigma)\propto 5/(5-4\sigma)^2$，纯噪声一端是干净一端的 25 倍。钟形权重却在 $\sigma=1$ 处为零。两者叠加的结果见下图。
+在 shift 5 的网格上均匀抽下标，等于先抽 $u\sim U(0,1)$，再令 $\sigma=5u/(1+4u)$。反过来解出 $u=\sigma/(5-4\sigma)$，$du/d\sigma=5/(5-4\sigma)^2$，所以抽到的 $\sigma$ 的密度是 $p(\sigma)\propto 5/(5-4\sigma)^2$，纯噪声那头被抽到的频率是干净那头的 25 倍。而钟形权重在 $\sigma=1$ 处是 0。也就是说，采样拼命往纯噪声那头抽，权重又把那头的 loss 乘得接近 0。结果见下图。
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-diffsynth-mobile.svg" /><img src="/figures/tw-diffsynth.svg" alt="左图：DiffSynth 训练 Wan 时的采样密度从 σ=0 的 0.2 单调上升到 σ=1 的 5，钟形 loss 权重在 σ=0.5 处最大、两端为 0，两者乘积的峰在 σ 约 0.77。右图：按 σ 分成 10 个区间，最后一个区间 [0.9, 1.0) 拿到 36% 的样本，但只占 10% 的有效权重；权重的 ESS/N 为 0.69。" width="1200" height="403" loading="lazy" /></picture>
 <figcaption>DiffSynth 训练 Wan 时，采样把 batch 推向纯噪声端，权重又把那一端的梯度压回去。</figcaption>
 </figure>
 
-$\sigma\in[0.9,1.0)$ 这一段拿到了 **36% 的样本，却只占 10% 的有效权重**；权重的 ESS 是 0.69，也就是约 31% 的 batch 被浪费了。同样的有效分布 $p\cdot w$（峰在 $\sigma\approx0.77$）完全可以直接采样得到，不浪费任何样本。
+$\sigma\in[0.9,1.0)$ 这一段拿到了 36% 的样本，却只占 10% 的权重。按上一节的公式，这组权重的 ESS 是 0.69，约 31% 的 batch 等于白算。其实同样的效果（乘积 $p\cdot w$，峰值在 $\sigma\approx0.77$）可以直接按这个分布抽样得到，一个样本都不浪费。
 
-### 5.3 Adam 的二阶矩
+### 5.3 用 Adam 时会怎样
 
-上面的分析针对 SGD。多数大模型用 Adam，它的更新是
+上面的分析针对 SGD。大模型一般用 Adam，它的更新是
 
 $$
 \Delta\theta=-\eta\,\frac{\hat m}{\sqrt{\hat v}+\varepsilon},
 $$
 
-其中 $\hat v$ 是梯度平方的滑动平均。这带来三个后果：
+其中 $\hat m$ 是梯度的滑动平均，$\hat v$ 是梯度平方的滑动平均（这里的 $\hat v$ 和前面的速度 $v$ 无关）。Adam 用 $\sqrt{\hat v}$ 去除梯度，相当于按梯度的历史大小自动调节步长。这带来三个后果：
 
-1. **全局缩放无关紧要。** 权重乘任何常数，$\hat m$ 和 $\sqrt{\hat v}$ 同比例变化，更新不变。所以重要的只是 $w(\sigma)$ 的相对形状，归一化常数 $Z$ 无所谓。
-2. **方差会压低有效步长。** 粗略地说，$\hat m\approx G$（信号），$\hat v\approx G^2+\operatorname{Var}$，每个坐标的步长约为 $\eta\,|G|/\sqrt{G^2+\operatorname{Var}}$。同样的信号，方差越大，沿信号方向走得越少。B 的方差更大，所以即使学习率相同，它的有效步长也更小。
-3. **尖峰会被记很久。** 重尾的权重偶尔产生很大的梯度，$\hat v$ 随之跳高。$\beta_2=0.999$ 的记忆长度约 1000 步，这段时间里有效学习率都被压低。EDM2 把 $\beta_2$ 降到 0.99，正是为了让 Adam 更快适应梯度大小的变化。
+1. **权重整体乘多少都没关系。** 权重乘一个常数，$\hat m$ 和 $\sqrt{\hat v}$ 同比例变大，相除以后不变。所以只有权重随 $\sigma$ 变化的相对形状才重要，平均值 $Z$ 无所谓。
+2. **梯度越抖，步子越小。** 粗略地说，$\hat m\approx G$（梯度的平均值，也就是有用的信号），$\hat v\approx G^2+\operatorname{Var}$（Var 是梯度的方差），所以每个坐标的步长约为 $\eta\,|G|/\sqrt{G^2+\operatorname{Var}}$。信号一样时，方差越大，分母越大，步子越小。B 的方差更大，所以学习率相同时，它每一步走得更短。
+3. **偶尔的大梯度会影响很久。** 如果权重在某些 $\sigma$ 上特别大，偶尔会抽到一个特别大的梯度，$\hat v$ 跟着跳高。$\beta_2=0.999$ 时，$\hat v$ 大约记得最近 1000 步，这 1000 步里步长都被压小。EDM2 把 $\beta_2$ 调到 0.99，就是为了让 Adam 忘得快一点。
 
 <div class="key" id="r6">
 
-用 Adam 时，权重的整体缩放无关紧要，但更大的梯度方差会抬高 $\sqrt{\hat v}$，让有效步长缩小约 $\sqrt{1/\text{ESS}}$ 倍；重尾权重产生的梯度尖峰还会被 $\hat v$ 记很久。
+用 Adam 时，权重整体乘多少无关紧要，但梯度方差变大会抬高 $\sqrt{\hat v}$，让每一步变短，大约短 $\sqrt{1/\text{ESS}}$ 倍。权重特别大的地方偶尔产生的大梯度，还会让之后很长一段时间的步长都偏小。
 
 </div>
 
-梯度裁剪（例如 SenseNova 的 `clip_grad_norm=1.0`）发生在 Adam 之前，可以截掉尖峰，但被截断的那一步的方向也被扭曲了。我没有找到专门分析"loss 权重和 Adam 二阶矩如何相互作用"的扩散论文，上面三点是本文的推论，第 6 节用实验验证第 2 点。
+梯度裁剪（比如 SenseNova 的 `clip_grad_norm=1.0`）在 Adam 之前把过大的梯度缩小，可以挡住这些大梯度，但被裁剪的那一步方向也会被改变。我没找到专门研究"loss 权重和 Adam 如何相互影响"的扩散论文，上面三点是我自己的推论，第 6 节用实验检验第 2 点。
 
-### 5.4 曲率不变
+### 5.4 两种办法的曲率相同
 
-最后说明 Hessian 的情况。两种写法的期望 Hessian 都是 $\mathbb E_p[w(\sigma)\,H_\sigma]$，完全相同；条件数、最优解、病态方向也都相同。所以在二次目标上，**两者唯一的区别就是梯度噪声**。这正是下一节的实验要单独隔离出来的量。
+还有一个问题：两种办法会不会让优化问题本身的形状不同？不会。描述 loss 曲面弯曲程度的是 Hessian（二阶导数矩阵），两种办法的平均 Hessian 都是 $\mathbb E_p[w(\sigma)\,H_\sigma]$，完全一样。所以 loss 曲面的形状、最优解、哪些方向难优化，全都相同。如果目标是二次函数，两种办法唯一的区别就是梯度噪声。下一节的实验就利用这一点，把梯度噪声单独拿出来测。
 
-## 6. 一个能算出最优解的玩具实验
+## 6. 一个能算出最优解的小实验
 
 ### 6.1 设定
 
-我想要一个能把"梯度噪声"单独拿出来测的问题，所以选了一个凸的版本：
+真实的扩散模型里很多因素混在一起，很难单独看出梯度噪声的影响。所以我设计了一个凸的小问题，最优解能直接算出来：
 
-- **数据**：二维平面上 8 个高斯的混合，路径和目标同本文记号，$x_\sigma=(1-\sigma)x+\sigma\epsilon$，$v=\epsilon-x$。
-- **模型**：$\hat v=\phi(x_\sigma,\sigma)^\top\theta$，$\phi$ 是固定的 530 维特征（随机 Fourier 特征加 Legendre 多项式）。目标函数是 $\theta$ 的二次函数，我用 200 万个样本精确算出最优解 $\theta^*$ 和最优值 $J^*$，因此可以直接测量 excess $J(\theta)-J^*$。由 5.4 节，两种写法的 Hessian 完全相同，所以这里观察到的任何差别都只能来自梯度噪声。
+- **数据**：平面上 8 个高斯分布的混合（8 个点围成一圈，每个点周围有少量散开）。加噪方式和预测目标同本文记号，$x_\sigma=(1-\sigma)x+\sigma\epsilon$，$v=\epsilon-x$。
+- **模型**：线性模型 $\hat v=\phi(x_\sigma,\sigma)^\top\theta$。$\phi$ 是固定不变的 530 维特征（随机 Fourier 特征加 Legendre 多项式），只训练 $\theta$。这样目标函数是 $\theta$ 的二次函数，可以用 200 万个样本直接解出最优解 $\theta^*$ 和最优值 $J^*$，再测训练过程中的 $J(\theta)-J^*$，也就是离最优还差多少（下文叫 excess）。由 5.4 节，两种办法在这里的 Hessian 完全一样，所以看到的任何差别都只来自梯度噪声。
 
-我选了四个目标分布 $p^*$，每个都对应一个真实配置：
+我选了四个目标分布 $p^*$，每个都对应一个真实模型的配置：
 
 | 目标分布 | 对应的真实配置 | B 的 ESS |
 | :--- | :--- | :--- |
 | logit-normal(0, 1) | SD3 默认 | 0.78 |
 | shift-5 网格 × 钟形权重 | DiffSynth 训练 Wan | 0.69 |
 | logit-normal(ln 3, 1) | SD3 加 shift 3 | 0.56 |
-| logit-normal(2.19, 0.8) | SenseNova 在 $L=1024$ 时等价的分布 | 0.23 |
+| logit-normal(2.19, 0.8) | SenseNova 在 $L=1024$ 时对应的分布 | 0.23 |
 
-每个目标分布用四种方式实现，它们的梯度期望都相同：
+每个目标分布用四种方式实现，它们的平均梯度都一样：
 
-- **A**：从 $p^*$ 采样，不加权（timestep reweighting）。
-- **B**：从基础分布采样，乘 $p^*/\text{基础分布}$（loss reweighting）。前三行的基础分布是均匀分布；DiffSynth 那一行就是它本来的实现。
-- **C**：从 $\tilde q^{\,*}\propto p^*\cdot r$ 采样，乘 $p^*/\tilde q^{\,*}$。$r(\sigma)$ 在 $\theta^*$ 处测得，所以这是一个"作弊"的理论最优。
-- **E**：和 A 一样，但 batch 缩小到 $64\times\text{ESS}$，用来检验"B 等于缩小了 batch 的 A"。
+- **A**：直接按 $p^*$ 抽，不加权（改采样）。
+- **B**：按一个基础分布抽，乘 $p^*/\text{基础分布}$（改权重）。前三行的基础分布是均匀分布；DiffSynth 那一行就用它原本的实现。
+- **C**：按 5.1 节的最优分布 $\tilde q^{\,*}\propto p^*\cdot r$ 抽，再乘 $p^*/\tilde q^{\,*}$。$r(\sigma)$ 是在最优解处测的，实际训练时拿不到，所以这是一个"作弊"的理论上限。
+- **E**：和 A 一样，但 batch 缩小到 $64\times\text{ESS}$，用来检验"B 是不是就等于 batch 变小的 A"。
 
 <div class="setup">
 
-batch 64，20000 步；SGD 和 Adam 各扫 5 个学习率，每种实现取它自己最好的学习率；3 个随机种子。指标是最后 10% 步数上 excess $J(\theta)-J^*$ 的平均，种子之间取几何平均。代码和全部结果在 `experiments/timestep_weighting/` 里。
+batch 64，20000 步；SGD 和 Adam 各试 5 个学习率，每种方式取它自己最好的学习率；3 个随机种子。指标是最后 10% 步数上 excess $J(\theta)-J^*$ 的平均，种子之间取几何平均。代码和全部结果在 `experiments/timestep_weighting/` 里。
 
 </div>
 
@@ -385,68 +395,68 @@ batch 64，20000 步；SGD 和 Adam 各扫 5 个学习率，每种实现取它�
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-toy-curves-mobile.svg" /><img src="/figures/tw-toy-curves.svg" alt="四个子图对应四个目标分布，纵轴是 Adam 训练下 excess 目标值的对数，横轴是步数的对数。每个子图里，A 和理论最优的 C 两条曲线几乎重合，B 始终在上方；A 用缩小后 batch 的 E 曲线与 B 几乎重合。ESS 越小，B 与 A 的差距越大：SenseNova 那个子图里，最后 B 的 excess 约为 A 的 1.8 倍。" width="1400" height="396" loading="lazy" /></picture>
-<figcaption>Adam 下的训练曲线，每种实现取各自最好的学习率。B 和"缩小 batch 的 A"几乎重合。</figcaption>
+<figcaption>Adam 下的训练曲线，每种方式取各自最好的学习率。B 和"batch 变小的 A"几乎重合。</figcaption>
 </figure>
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-toy-summary-mobile.svg" /><img src="/figures/tw-toy-summary.svg" alt="左图：最优点处单样本梯度二阶矩相对于 A 的比值。B 的实测值分别是 1.32、1.47、1.81、4.36，1/ESS 的预测值分别是 1.29、1.46、1.77、4.44；C 约为 1。中图：各自最好学习率下，B 的最终 excess 是 A 的倍数，SGD 为 1.06、1.14、1.26、1.65，Adam 为 1.09、1.18、1.18、1.81。右图：B 与缩小 batch 后的 A 之比，全部在 0.97 到 1.04 之间。" width="1500" height="398" loading="lazy" /></picture>
-<figcaption>左：梯度噪声与 1/ESS 的预测一致。中：调好学习率也补不回来。右：loss reweighting 等价于把 batch 缩小到 ESS 倍。</figcaption>
+<figcaption>左：梯度噪声和 1/ESS 的预测一致。中：调好学习率也补不回来。右：改权重等于把 batch 缩小到 ESS 倍。</figcaption>
 </figure>
 
-**梯度噪声与 1/ESS 一致。** 在最优点处，B 的单样本梯度二阶矩是 A 的 1.32、1.47、1.81 和 4.36 倍，5.1 节的预测 1/ESS 是 1.29、1.46、1.77 和 4.44。这个玩具里 $r(\sigma)$ 在 $p^*$ 有质量的区域变化不大，所以简单公式就够用了。
+**梯度噪声和 1/ESS 的预测一致。** 在最优解处，B 的单样本梯度二阶矩是 A 的 1.32、1.47、1.81 和 4.36 倍，5.1 节预测的 1/ESS 是 1.29、1.46、1.77 和 4.44。这个实验里，$r(\sigma)$ 在 $p^*$ 主要覆盖的区域变化不大，所以简单公式就够准了。
 
-**调学习率补不回来。** 降低学习率可以压低噪声，但收敛也会变慢。每种实现各自调到最好之后，B 的最终 excess 仍是 A 的 1.06 到 1.65 倍（SGD）和 1.09 到 1.81 倍（Adam），ESS 越小差距越大。
+**调学习率也补不回来。** 学习率调小，噪声会变小，但收敛也会变慢。每种方式各自用最好的学习率，B 最后离最优的距离仍是 A 的 1.06 到 1.65 倍（SGD）和 1.09 到 1.81 倍（Adam），ESS 越小差距越大。
 
-**loss reweighting 等价于缩小 batch。** 把 A 的 batch 缩小到 $64\times\text{ESS}$ 之后，它和 B 的比值落在 0.97 到 1.04 之间。
+**改权重等于缩小 batch。** 把 A 的 batch 缩小到 $64\times\text{ESS}$ 之后，它和 B 的比值在 0.97 到 1.04 之间，几乎一样。
 
 <div class="key" id="r7">
 
-在玩具实验里，用权重实现某个分布，效果等同于用采样实现、但每个 batch 只有 ESS 比例的样本在起作用。各自调到最好的学习率之后，差距仍在（SGD 1.06–1.65 倍，Adam 1.09–1.81 倍），ESS 越小差距越大。
+在这个实验里，用权重实现某个分布，效果和用采样实现、但 batch 只有原来 ESS 倍一样。各自调到最好的学习率之后，差距仍然存在（SGD 1.06–1.65 倍，Adam 1.09–1.81 倍），ESS 越小差距越大。
 
 </div>
 
-按这个算法，DiffSynth 训练 Wan 时约 31% 的 batch 白算了；如果有人想用均匀采样加权重去复现 SenseNova 的高分辨率分布，会浪费约 77%。
+按这个换算，DiffSynth 训练 Wan 时约 31% 的 batch 白算了；如果有人用均匀抽样加权重去复现 SenseNova 的高分辨率分布，会浪费约 77%。
 
-**Adam 的有效步长按 $\sqrt{1/\text{ESS}}$ 缩小。** 学习率相同时，训练结束时 B 的 $\sqrt{\hat v}$ 平均是 A 的 1.15、1.22、1.34 和 2.06 倍，和 $\sqrt{1/\text{ESS}}$（1.13、1.21、1.33、2.11）几乎相同。这验证了 5.3 节的第 2 点：后期 $\hat v$ 主要由噪声决定，B 的噪声更大，Adam 就自动把步子迈得更小。这也解释了为什么在 SenseNova 那一组，B 的曲线从训练一开始就落后，而不只是最后的噪声水平更高。
+**Adam 每一步变短了约 $\sqrt{1/\text{ESS}}$ 倍。** 学习率相同时，训练结束时 B 的 $\sqrt{\hat v}$ 平均是 A 的 1.15、1.22、1.34 和 2.06 倍，和 $\sqrt{1/\text{ESS}}$（1.13、1.21、1.33、2.11）几乎相同。这验证了 5.3 节的第 2 点：训练后期 $\hat v$ 主要由梯度噪声决定，B 的噪声大，Adam 就自动把步子缩小。这也解释了为什么 SenseNova 那组里，B 的曲线从一开始就落后，而不只是最后停在更高的位置。
 
-**理论最优的 C 在这里没有带来额外好处**，与 A 的比值在 0.97 到 1.02 之间。原因同样是 $r(\sigma)$ 在主要区域近似为常数，此时最优分布退化为 A。真实网络里不同噪声水平的梯度大小可能相差很多（Kim et al. 测到方差相差约 100 倍），按 $p\cdot w\cdot r$ 自适应采样也许有用，但这个玩具无法说明这一点。
+**理论最优的 C 在这里没有带来额外好处**，和 A 的比值在 0.97 到 1.02 之间。原因还是 $r(\sigma)$ 在主要区域差不多是常数，这时最优分布就退化成 A。真实网络里各噪声水平的梯度大小可能差很多（Kim et al. 测到方差相差约 100 倍），按 $p\cdot w\cdot r$ 自适应抽样也许有用，但这个实验说明不了这一点。
 
-**局限。** 这是一个凸的线性模型，两种写法的 Hessian 和最优解都相同，差别被完全隔离到噪声上。深度网络是非凸的，采样分布还会影响训练过程中各噪声水平上的表示是怎么形成的。但第 5 节的方差分析不依赖凸性，batch 等效这个结论应该也适用于真实训练。
+**局限。** 这是一个凸的线性模型，两种办法的 Hessian 和最优解都一样，差别完全来自噪声。真实的深度网络不是凸的，抽样分布还可能影响网络在各噪声水平上学到什么样的表示，这些这里都测不到。不过第 5 节对梯度波动的分析不依赖凸性，所以"改权重等于缩小 batch"这个结论在真实训练里应该也成立。
 
 ## 7. 前沿模型实际怎么做
 
-附录 A 列出了逐个模型的代码。这里先概括。
+附录 A 列出了每个模型的代码细节，这里先总结。
 
-**大多数代码只改采样。** 主流做法是 logit-normal（通常均值 0、标准差 1）加 shift，令 $w=1$。HunyuanVideo-1.5、Open-Sora 2.0、Open-Sora-Plan 1.5、LTX-2、Cosmos-Predict2.5、Sana、Lumina-Image-2.0、BAGEL、OmniGen2、Show-o2 都是这样。视频模型会把帧数也放进 shift，比如 Open-Sora 2.0 的 $\sqrt{T}$，Cosmos-Predict2 的 $\sqrt{24}$。
+**大多数代码只改采样。** 主流做法是 logit-normal（通常均值 0、标准差 1）加 shift，权重 $w=1$。HunyuanVideo-1.5、Open-Sora 2.0、Open-Sora-Plan 1.5、LTX-2、Cosmos-Predict2.5、Sana、Lumina-Image-2.0、BAGEL、OmniGen2、Show-o2 都是这样。视频模型还会把帧数放进 shift，比如 Open-Sora 2.0 的 $\sqrt{T}$，Cosmos-Predict2 的 $\sqrt{24}$。
 
-**显式的 loss 权重很少见。** 默认开着的只有 EDM/EDM2、DiffSynth（Wan、Qwen-Image）和 Open-Sora-Plan 1.3（Min-SNR-5）。Cosmos-Predict2.5 甚至在代码里断言 `self.weight == "uniform"`。
+**显式的 loss 权重很少见。** 默认开着的只有 EDM/EDM2、DiffSynth（Wan、Qwen-Image）和 Open-Sora-Plan 1.3。Open-Sora-Plan 1.3 用的是 Min-SNR-5：按信噪比（SNR，干净信号和噪声的能量之比）设权重，并把它截在 5 以内。Cosmos-Predict2.5 甚至在代码里直接断言 `self.weight == "uniform"`。
 
-**Wan 两种都用。** 官方 Wan 2.1/2.2 仓库没有训练代码。论文只说 timestep 从 logit-normal 抽样，没有提 loss 权重。而事实上的训练框架 DiffSynth 用的是 shift-5 网格加钟形权重，与论文描述不一致。
+**Wan 两种都用。** 官方 Wan 2.1/2.2 仓库没有训练代码。论文只说 timestep 从 logit-normal 抽，没有提 loss 权重。而大家实际用来训练 Wan 的 DiffSynth 用的是 shift-5 网格加钟形权重，和论文写的不一样。
 
-**训练和推理的 shift 经常对不上**：
+**训练和推理的 shift 经常不一样**：
 
 | 模型 | 训练 shift | 推理 shift |
 | :--- | :--- | :--- |
 | HunyuanVideo-1.5 | 3 | 5 |
 | Show-o2 | 约 1.79（固定 729 token） | 3 |
 | BAGEL（代码默认） | 1 | 3 |
-| Lumina-Image-2.0 | 动态，1024² 时约 3.16 | 静态 6 |
+| Lumina-Image-2.0 | 动态，1024² 时约 3.16 | 固定 6 |
 | Wan 2.2 T2V（DiffSynth） | 5 | 12（官方） |
 
-模型以实际的 $\sigma$ 为条件，所以不一致并不一定是错误：推理时的 shift 决定的是采样步怎么分布，可以单独调。但它说明训练分布和推理步长是两个独立的设计，不应混为一谈。
+这不一定是错误。模型训练时把 $\sigma$ 当作输入，所以推理时的 shift 只决定那几十个采样步在 $\sigma$ 轴上怎么分布，可以单独调。但这说明训练用的分布和推理用的步长是两个独立的选择，不要混在一起。
 
-**有些社区脚本悄悄丢掉或用反了 shift。** diffusers 的 FLUX、Qwen-Image 训练脚本读取的调度器配置是动态 shift，而训练里从不传入分辨率，结果是完全不做 shift。diffusers 的 Lumina2 脚本用反向插值 $(1-\sigma)\epsilon+\sigma x$，$\sigma$ 却取自推向 1 的 shift 网格，结果 shift 把样本推向了干净一端。
+**有些社区脚本悄悄丢掉了 shift，或者把方向用反了。** diffusers 的 FLUX、Qwen-Image 训练脚本读的调度器配置是"动态 shift"，需要传入分辨率才生效，但训练时从来不传，结果完全没做 shift。diffusers 的 Lumina2 脚本加噪时用的是反过来的 $(1-\sigma)\epsilon+\sigma x$，$\sigma$ 却来自往 1 推的 shift 网格，结果 shift 把样本推向了干净那头。
 
-把历史连起来看，整个领域一直在**从改权重转向改采样**：DDPM 扔掉了变分下界里的理论权重；Improved DDPM 和 Song et al. 为了降方差，把权重挪进了采样分布；EDM 把两个角色分开，权重负责量级，采样负责算力；SD3 以后，主流代码几乎只改采样。
+把历史串起来看，这个领域一直在从改权重转向改采样：DDPM 没用理论推出的权重；Improved DDPM 和 Song et al. 为了降低梯度噪声，把权重挪进了抽样分布；EDM 把两件事分开，权重负责对齐 loss 大小，采样负责分配训练量；SD3 之后，主流代码几乎只改采样。
 
 ## 8. 实践建议
 
-1. **先换算到同一个空间再读权重。** 把 loss 写成 v 误差（或 ε 误差）的加权形式，再判断它是真的权重、参数化换算，还是两者抵消。
-2. **想强调某段噪声，用采样实现。** 用权重实现，相当于 batch 只剩 ESS 那么多。权重只负责量级对齐，并保持有界，比如 JiT 的截断、Min-SNR 的上限。
-3. **不要在同一个轴上叠加采样和权重。** 如果两者都要，先把它们合并成一个有效分布 $p\cdot w/Z$，再直接从这个分布采样。
-4. **shift 就是 logit 均值。** 分辨率和帧数的适配可以写成 shift、放大噪声或缩放 $\sigma$，三者等价，选一种即可。
-5. **检查时间方向，确认 shift 真的生效。** 第 7 节的两个 bug 都不会报错，只会悄悄改变训练分布。
-6. **用 Adam 时留意 $\hat v$ 的尖峰。** 权重重尾时，考虑降低 $\beta_2$，或者干脆改成采样。
+1. **先换算到同一个量上，再看权重。** 把 loss 都写成"v 上的误差 × 某个系数"，再判断这个系数是真正的权重、单纯的换算，还是两者抵消了。
+2. **想多学某段噪声，就改采样。** 用权重的话，batch 实际只剩 ESS 那么多。权重只用来对齐 loss 大小，而且要有上限，比如 JiT 的截断、Min-SNR 的上限。
+3. **不要让采样和权重在同一段噪声上反着调。** 如果两者都需要，先把它们乘起来，归一化成一个分布 $p\cdot w/Z$，再直接按这个分布抽。
+4. **shift 就是平移 logit 均值。** 适配分辨率和帧数时，shift、放大噪声、缩放 $\sigma$ 三种写法效果一样，选一种就行，不要叠加。
+5. **检查时间方向，确认 shift 真的生效了。** 第 7 节的两个 bug 都不会报错，只会悄悄改变训练用的分布。
+6. **用 Adam 时，注意 $\hat v$ 被大梯度拉高。** 权重在不同噪声水平上差别很大时，可以考虑调小 $\beta_2$，或者干脆改成采样。
 
 ## 附录 A：训练代码里的实际做法
 
