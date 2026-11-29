@@ -57,6 +57,36 @@ $$
 
 也就是说，"按 $p$ 抽、乘权重 $w$"和"按 $q$ 抽、不乘权重"算的是同一个东西，只差一个常数 $Z$。
 
+<details class="derive"><summary>推导：两种写法的期望梯度只差常数 Z</summary>
+
+**第 1 步：$q$ 是合法的分布。** 假设权重非负，$w(\sigma)\ge0$，并且 $Z=\mathbb E_p[w]>0$。那么 $q=p\,w/Z\ge0$，而且
+
+$$
+\int q(\sigma)\,d\sigma=\frac{1}{Z}\int p(\sigma)\,w(\sigma)\,d\sigma=\frac{1}{Z}\,\mathbb E_p[w]=\frac{Z}{Z}=1 .
+$$
+
+**第 2 步：目标函数的梯度。** 假设 $\ell_\theta(\sigma)$ 对 $\theta$ 可导、梯度可积，这样可以把求导移进积分（控制收敛定理）：
+
+$$
+\nabla_\theta\mathcal L=\nabla_\theta\int p\,w\,\ell_\theta\,d\sigma=\int p(\sigma)\,w(\sigma)\,\nabla_\theta\ell_\theta(\sigma)\,d\sigma .
+$$
+
+**第 3 步：写法 B（按 $p$ 抽，乘 $w$）。** 单样本梯度是 $w(\sigma)\nabla_\theta\ell_\theta(\sigma)$，$\sigma\sim p$。它的期望是
+
+$$
+\mathbb E_{\sigma\sim p}\big[w\,\nabla_\theta\ell_\theta\big]=\int p\,w\,\nabla_\theta\ell_\theta\,d\sigma=\nabla_\theta\mathcal L .
+$$
+
+**第 4 步：写法 A（按 $q$ 抽，不加权）。** 单样本梯度是 $\nabla_\theta\ell_\theta(\sigma)$，$\sigma\sim q$。代入 $q=p\,w/Z$：
+
+$$
+\mathbb E_{\sigma\sim q}\big[\nabla_\theta\ell_\theta\big]=\int\frac{p\,w}{Z}\,\nabla_\theta\ell_\theta\,d\sigma=\frac{1}{Z}\,\nabla_\theta\mathcal L .
+$$
+
+**结论。** 两者的期望梯度方向相同，大小差 $Z$ 倍。把 A 的梯度乘 $Z$（等价于学习率乘 $Z$），两者的期望就完全相同。梯度为零的点也相同，所以最优解相同。
+
+</details>
+
 <div class="key" id="r1">
 
 训练目标只取决于"抽样分布 × 权重"这个乘积 $p\cdot w$。"按 $p$ 抽、乘 $w$"和"按 $q\propto p\,w$ 抽、不加权"优化的是同一个函数，平均梯度只差一个常数 $Z$，所以最优解相同，平均来看每一步也往同一个方向走。
@@ -88,7 +118,30 @@ $$
 
 <details class="derive"><summary>推导</summary>
 
-由 $x_\sigma=(1-\sigma)x+\sigma\epsilon$ 和 $v=\epsilon-x$，把 $\epsilon=x+v$ 代入第一式得 $x_\sigma=x+\sigma v$，即 $x=x_\sigma-\sigma v$；再由 $\epsilon=x+v$ 得 $\epsilon=x_\sigma+(1-\sigma)v$。网络的预测 $\hat x$、$\hat\epsilon$ 按同样的式子由 $\hat v$ 得到，两式相减：$\hat x-x=-\sigma(\hat v-v)$，$\hat\epsilon-\epsilon=(1-\sigma)(\hat v-v)$，取平方即得。
+**第 1 步：用 $v$ 表示 $x$。** 由 $v=\epsilon-x$ 得 $\epsilon=x+v$。代入 $x_\sigma=(1-\sigma)x+\sigma\epsilon$：
+
+$$
+x_\sigma=(1-\sigma)x+\sigma(x+v)=x+\sigma v
+\quad\Longrightarrow\quad
+x=x_\sigma-\sigma v .
+$$
+
+**第 2 步：用 $v$ 表示 $\epsilon$。** 再用 $\epsilon=x+v$：
+
+$$
+\epsilon=(x_\sigma-\sigma v)+v=x_\sigma+(1-\sigma)v .
+$$
+
+**第 3 步：网络的预测用同样的式子。** 网络输出 $\hat v$ 时，定义 $\hat x=x_\sigma-\sigma\hat v$，$\hat\epsilon=x_\sigma+(1-\sigma)\hat v$。注意 $x_\sigma$ 是网络的输入，对真实值和预测值是同一个量。
+
+**第 4 步：相减，$x_\sigma$ 抵消。**
+
+$$
+\hat x-x=(x_\sigma-\sigma\hat v)-(x_\sigma-\sigma v)=-\sigma(\hat v-v),\qquad
+\hat\epsilon-\epsilon=(1-\sigma)(\hat v-v).
+$$
+
+**第 5 步：取平方范数。** 对任意常数 $c$ 和向量 $a$，$\|c\,a\|^2=c^2\|a\|^2$。所以 $\|\hat x-x\|^2=\sigma^2\|\hat v-v\|^2$，$\|\hat\epsilon-\epsilon\|^2=(1-\sigma)^2\|\hat v-v\|^2$。
 
 </details>
 
@@ -115,15 +168,38 @@ loss = torch.mean((weights * (latent_pred - latent) ** 2).reshape(batch_size, -1
 
 DDPM 的加噪方式（VP 路径）里，$\bar\alpha$ 表示干净信号所占的比例。在这种加噪方式下，$\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$，所以 $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$。乘上 $1/(1-\bar\alpha)$ 之后，正好变回不加权的 v 误差。NVIDIA Cosmos-Predict2 的 $(1+\sigma)^2/\sigma^2$ 也是这样：它乘在 $\hat x_0$ 的误差上，正好抵消换算带来的系数。
 
-<details class="derive"><summary>推导：VP 路径上的换算</summary>
+<details class="derive"><summary>推导：VP 路径上的换算，以及 Cosmos 的权重</summary>
 
-VP 路径为 $x_t=\sqrt{\bar\alpha}\,x_0+\sqrt{1-\bar\alpha}\,\epsilon$，v-prediction 的目标是 $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x_0$。直接验证
+**CogVideoX。** DDPM 的 VP 路径是 $x_t=\sqrt{\bar\alpha}\,x_0+\sqrt{1-\bar\alpha}\,\epsilon$，v-prediction 的目标定义为 $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x_0$。
+
+第 1 步，分别算两项：
 
 $$
-\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,v=\bar\alpha\,x_0+(1-\bar\alpha)\,x_0=x_0 ,
+\sqrt{\bar\alpha}\,x_t=\bar\alpha\,x_0+\sqrt{\bar\alpha(1-\bar\alpha)}\,\epsilon,\qquad
+\sqrt{1-\bar\alpha}\,v=\sqrt{\bar\alpha(1-\bar\alpha)}\,\epsilon-(1-\bar\alpha)\,x_0 .
 $$
 
-所以 $\hat x_0=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v$，两式相减得 $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$。
+第 2 步，相减，$\epsilon$ 项抵消：
+
+$$
+\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,v=\bar\alpha\,x_0+(1-\bar\alpha)\,x_0=x_0 .
+$$
+
+第 3 步，代码用同样的式子从 $\hat v$ 算出 $\hat x_0=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v$。和第 2 步相减：$\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$，平方得 $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$。
+
+第 4 步，乘上代码里的权重：
+
+$$
+\frac{1}{1-\bar\alpha}\,\|\hat x_0-x_0\|^2=\frac{1-\bar\alpha}{1-\bar\alpha}\,\|\hat v-v\|^2=\|\hat v-v\|^2 .
+$$
+
+**Cosmos-Predict2。** 它用 EDM 的噪声尺度 $\sigma_e$（取值不限于 $[0,1]$）：加噪写成 $x_0+\sigma_e\epsilon$，再除以 $1+\sigma_e$ 得到 rectified flow 的输入
+
+$$
+\frac{x_0+\sigma_e\epsilon}{1+\sigma_e}=(1-\sigma)\,x_0+\sigma\,\epsilon,\qquad \sigma=\frac{\sigma_e}{1+\sigma_e}.
+$$
+
+由上面第一个推导，$\|\hat x_0-x_0\|^2=\sigma^2\|\hat v-v\|^2=\dfrac{\sigma_e^2}{(1+\sigma_e)^2}\|\hat v-v\|^2$。乘上权重 $(1+\sigma_e)^2/\sigma_e^2$，正好得到 $\|\hat v-v\|^2$。
 
 </details>
 
@@ -147,11 +223,63 @@ $$
 
 这样 $\lambda\cdot c_\text{out}^2=1$，换算到网络本身的输出 $F_\theta$ 上，每个噪声水平的权重都是 1。论文的说法是，这能让训练刚开始时各噪声水平的 loss 大小差不多。这种做法常被叫做"预条件"（preconditioning），意思是优化之前先把问题的尺度调平。
 
+<details class="derive"><summary>推导：为什么 λ = 1/c_out² 等于网络输出上权重为 1</summary>
+
+EDM 的系数是
+
+$$
+c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\qquad
+c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}} .
+$$
+
+**第 1 步：把 loss 改写到 $F_\theta$ 上。** 网络输入是 $y=x+\sigma\epsilon$，输出 $D=c_\text{skip}\,y+c_\text{out}F_\theta$。于是
+
+$$
+D-x=c_\text{out}\Big(F_\theta-\underbrace{\frac{x-c_\text{skip}\,y}{c_\text{out}}}_{F_\text{target}}\Big),\qquad
+\lambda\,\|D-x\|^2=\lambda\,c_\text{out}^2\,\|F_\theta-F_\text{target}\|^2=\|F_\theta-F_\text{target}\|^2 ,
+$$
+
+最后一步用了 $\lambda=1/c_\text{out}^2$。所以对网络本身的输出来说，每个噪声水平的权重都是 1。
+
+**第 2 步：$F_\text{target}$ 的方差是 1。** 设 $x$ 每个坐标的方差是 $\sigma_\text{data}^2$，$\epsilon$ 是标准高斯，两者独立。$x-c_\text{skip}y=(1-c_\text{skip})x-c_\text{skip}\sigma\epsilon$，独立变量之和的方差等于方差之和：
+
+$$
+\operatorname{Var}(x-c_\text{skip}y)=(1-c_\text{skip})^2\sigma_\text{data}^2+c_\text{skip}^2\sigma^2 .
+$$
+
+代入 $1-c_\text{skip}=\sigma^2/(\sigma^2+\sigma_\text{data}^2)$：
+
+$$
+\frac{\sigma^4\sigma_\text{data}^2+\sigma_\text{data}^4\sigma^2}{(\sigma^2+\sigma_\text{data}^2)^2}
+=\frac{\sigma^2\sigma_\text{data}^2(\sigma^2+\sigma_\text{data}^2)}{(\sigma^2+\sigma_\text{data}^2)^2}
+=\frac{\sigma^2\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2}=c_\text{out}^2 .
+$$
+
+所以 $\operatorname{Var}(F_\text{target})=c_\text{out}^2/c_\text{out}^2=1$，与 $\sigma$ 无关。网络在每个噪声水平上要拟合的目标大小都一样，加上权重为 1，训练开始时各噪声水平的 loss 量级相当。
+
+</details>
+
 EDM2（Karras et al., 2024）发现，这种平衡只在训练开始时成立。训练一段时间后，各噪声水平的 loss 会各自变大变小，又不平了。它的办法是给每个 $\sigma$ 再学一个数 $u(\sigma)$，loss 改成 $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$。学到最优时，$e^{u}$ 正好等于这个噪声水平当前的平均 loss，于是每个噪声水平的 loss 都被除以它自己的大小，一直保持在 1 附近。EDM2 还把 Adam 的 $\beta_2$ 从 0.999 调到 0.99。$\beta_2$ 决定 Adam 对梯度大小记忆多久，调小它是为了让 Adam 更快跟上梯度大小的变化。第 5 节会再讲到这一点。
 
 <details class="derive"><summary>推导：为什么 e^u 会等于平均 loss</summary>
 
-记 $L(\sigma)=\mathbb E[\lambda(\sigma)\,\ell]$。对 $u$ 求导：$-L\,e^{-u}+1=0$，所以最优的 $e^{u}=L$。此时对网络参数的梯度是 $\nabla_\theta L/e^{u}=\nabla_\theta L/L$，每个噪声水平的 loss 都被除以它自己的当前大小。
+固定一个噪声水平 $\sigma$，记 $L=\mathbb E[\lambda(\sigma)\,\ell]$ 为它当前的平均加权 loss。$u$ 只出现在这个噪声水平的项里：
+
+$$
+J(u)=e^{-u}L+u .
+$$
+
+**第 1 步：对 $u$ 求导并令其为零。** $\dfrac{dJ}{du}=-e^{-u}L+1=0$，解得 $e^{u}=L$。
+
+**第 2 步：确认是最小值。** $\dfrac{d^2J}{du^2}=e^{-u}L>0$（$L>0$），所以这是唯一的最小值。
+
+**第 3 步：此时对网络参数的梯度。** $u$ 不依赖 $\theta$，所以
+
+$$
+\nabla_\theta J=e^{-u}\,\nabla_\theta L=\frac{\nabla_\theta L}{L}=\nabla_\theta\log L .
+$$
+
+每个噪声水平贡献的是它自己 loss 的相对变化。loss 整体大 10 倍，这一项的梯度不变，各噪声水平因此自动保持平衡。
 
 </details>
 
@@ -162,6 +290,18 @@ $$
 $$
 
 这和 $\sigma$ 无关。不管噪声水平是多少，要预测的东西大小都一样，loss 自然在同一个量级。这就是为什么附录 A 里几乎所有 flow matching 代码都令 $w=1$：尺度已经对齐，没必要再加权重。JiT 和 SenseNova 的 $1/\sigma^2$ 也是同一个道理：它把 x 上的误差换算回大小恒定的 v 上。
+
+<details class="derive"><summary>推导：v 的方差与 σ 无关</summary>
+
+对随机变量 $a,b$，$\operatorname{Var}(a-b)=\operatorname{Var}(a)+\operatorname{Var}(b)-2\operatorname{Cov}(a,b)$。取 $a=\epsilon$、$b=x$：噪声是独立于数据抽的，所以 $\operatorname{Cov}(\epsilon,x)=0$，于是每个坐标上
+
+$$
+\operatorname{Var}(v)=\operatorname{Var}(\epsilon)+\operatorname{Var}(x)=1+\sigma_\text{data}^2 .
+$$
+
+$v=\epsilon-x$ 的定义里根本没有 $\sigma$，所以它的分布对所有噪声水平都相同。对比之下，x 预测在 $\sigma\to0$ 时输入就是答案，误差趋于 0；ε 预测在 $\sigma\to1$ 时同理。它们的 loss 大小随 $\sigma$ 变化，需要权重来补。
+
+</details>
 
 <div class="key" id="r3">
 
@@ -195,13 +335,23 @@ $$
 
 <details class="derive"><summary>推导</summary>
 
-$1-\operatorname{shift}_s(\sigma)=\dfrac{1+(s-1)\sigma-s\sigma}{1+(s-1)\sigma}=\dfrac{1-\sigma}{1+(s-1)\sigma}$，所以
+**第 1 步：算 $1-\operatorname{shift}_s(\sigma)$。** 通分：
 
 $$
-\frac{\operatorname{shift}_s(\sigma)}{1-\operatorname{shift}_s(\sigma)}=\frac{s\,\sigma}{1-\sigma},
+1-\frac{s\sigma}{1+(s-1)\sigma}=\frac{1+(s-1)\sigma-s\sigma}{1+(s-1)\sigma}=\frac{1-\sigma}{1+(s-1)\sigma}.
 $$
 
-两边取对数即得。FLUX 的写法 $e^\mu/(e^\mu+1/\sigma-1)$ 分子分母同乘 $\sigma$，得 $e^\mu\sigma/(1+(e^\mu-1)\sigma)$，就是 $s=e^\mu$ 的 shift。
+**第 2 步：算比值。** 两式相除，分母 $1+(s-1)\sigma$ 抵消：
+
+$$
+\frac{\operatorname{shift}_s(\sigma)}{1-\operatorname{shift}_s(\sigma)}=\frac{s\,\sigma}{1-\sigma}.
+$$
+
+**第 3 步：取对数。** $\ln(ab)=\ln a+\ln b$，所以 $\operatorname{logit}\operatorname{shift}_s(\sigma)=\ln s+\ln\dfrac{\sigma}{1-\sigma}=\operatorname{logit}\sigma+\ln s$。
+
+**第 4 步：对分布的作用。** 若 $\sigma$ 服从 logit-normal$(m,\text{std})$，即 $Z=\operatorname{logit}\sigma\sim\mathcal N(m,\text{std}^2)$，那么 $\operatorname{logit}\operatorname{shift}_s(\sigma)=Z+\ln s\sim\mathcal N(m+\ln s,\text{std}^2)$，也就是 logit-normal$(m+\ln s,\text{std})$。
+
+**FLUX 的写法。** $e^\mu/(e^\mu+1/\sigma-1)$ 分子分母同乘 $\sigma$，得 $e^\mu\sigma/(e^\mu\sigma+1-\sigma)=e^\mu\sigma/(1+(e^\mu-1)\sigma)$，正是 $s=e^\mu$ 的 shift。
 
 </details>
 
@@ -230,13 +380,25 @@ FLUX.1 Kontext 技术报告的附录 A.2 也写了这一点。FLUX 的"动态 sh
 
 <details class="derive"><summary>推导：所有像素相同的图</summary>
 
-设图像所有像素都等于同一个值 $c$。每个像素的观测是 $z_i=(1-\sigma)c+\sigma\epsilon_i$，用 $n$ 个像素的平均估计 $c$，误差的标准差是 $\dfrac{\sigma}{(1-\sigma)\sqrt n}$。要让 $m$ 个像素时的不确定性和 $n$ 个像素时一样，需要
+**第 1 步：观测。** 设图像所有像素都等于同一个值 $c$，每个像素独立加噪：$z_i=(1-\sigma)c+\sigma\epsilon_i$，$\epsilon_i$ 是独立的标准高斯。
+
+**第 2 步：从 $n$ 个像素估计 $c$。** 最自然的估计是平均后除以 $1-\sigma$：
 
 $$
-\frac{\sigma_m}{1-\sigma_m}=\sqrt{\frac mn}\cdot\frac{\sigma_n}{1-\sigma_n},
+\hat c=\frac{1}{(1-\sigma)\,n}\sum_{i=1}^n z_i=c+\frac{\sigma}{1-\sigma}\cdot\frac1n\sum_{i=1}^n\epsilon_i .
 $$
 
-也就是 logit 平移 $\ln\sqrt{m/n}$。由结论 4，这正是 $s=\sqrt{m/n}$ 的 shift。
+$n$ 个独立标准高斯的平均，方差是 $1/n$，标准差是 $1/\sqrt n$。所以估计误差的标准差是 $\dfrac{\sigma}{(1-\sigma)\sqrt n}$。像素越多，同样的 $\sigma$ 下越容易看出 $c$。
+
+**第 3 步：要求两种分辨率一样难。** 令 $m$ 个像素在 $\sigma_m$ 时的误差等于 $n$ 个像素在 $\sigma_n$ 时的误差：
+
+$$
+\frac{\sigma_m}{(1-\sigma_m)\sqrt m}=\frac{\sigma_n}{(1-\sigma_n)\sqrt n}
+\quad\Longrightarrow\quad
+\frac{\sigma_m}{1-\sigma_m}=\sqrt{\frac mn}\cdot\frac{\sigma_n}{1-\sigma_n}.
+$$
+
+**第 4 步：取对数。** $\operatorname{logit}\sigma_m=\operatorname{logit}\sigma_n+\ln\sqrt{m/n}$。由结论 4，这就是 $s=\sqrt{m/n}$ 的 shift。256² 到 1024²，像素数变成 16 倍，$s=\sqrt{16}=4$。
 
 </details>
 
@@ -245,6 +407,28 @@ $$
 - **直接 shift**：SD3/SD3.5 固定用 3；FLUX 推理时按 token 数线性插值 $\mu$（256 个 token 时 0.5，4096 个 token 时 1.15，即 $s$ 从 1.65 到 3.16）；Open-Sora 2.0 训练时用 $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$，把帧数 $T$ 也算进去；LTX-2 按总 token 数调 logit 均值。
 - **放大噪声**：JiT 和 SenseNova 不做 shift，而是把噪声乘一个系数 $c$：$(1-\sigma)x+c\,\sigma\epsilon$。噪声变成 $c$ 倍，相当于 $\sigma/(1-\sigma)$ 乘了 $c$，在 logit 坐标下就是平移 $\ln c$，和 shift $c$ 效果相同。SenseNova 发布的启动脚本里 $c=\sqrt{L/64}$，$L$ 是图像 token 数。它的基础抽样分布沿用 JiT：在 JiT 的方向（$t=1$ 为干净）上是 logit-normal(−0.8, 0.8)。$L=4096$ 时 $c=8$，logit 均值再往噪声那边移 $\ln 8\approx2.08$，变成 −2.88，抽到的样本里干净图所占比例的中位数只有约 0.05。和 shift 不同的是，放大噪声也会改变网络输入的大小，所以 SenseNova 额外加了一个 embedding，告诉网络当前的 $c$ 是多少。
 - **缩放 $\sigma$**：Cosmos-Predict2 处理视频时把 EDM 的 $\sigma$ 乘以 $\sqrt{24}$，效果约等于 shift 4.9。
+
+<details class="derive"><summary>推导：三种写法为什么等价，以及文中的数字</summary>
+
+**FLUX 的 $\mu$。** 由上面的推导，动态 shift 就是 $s=e^\mu$：$e^{0.5}\approx1.65$，$e^{1.15}\approx3.16$。
+
+**放大噪声。** 输入是 $(1-\sigma)x+c\,\sigma\epsilon$。令 $k=1-\sigma+c\sigma>0$，把输入除以 $k$：
+
+$$
+\frac{(1-\sigma)x+c\sigma\epsilon}{k}=(1-\sigma')\,x+\sigma'\epsilon,\qquad
+\sigma'=\frac{c\sigma}{1-\sigma+c\sigma},\quad 1-\sigma'=\frac{1-\sigma}{1-\sigma+c\sigma}.
+$$
+
+所以放大噪声后的输入，就是标准路径在 $\sigma'$ 处的输入再乘一个常数 $k$。两式相除得 $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$，取对数：$\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$，和 shift $c$ 一样。区别只在多出来的整体缩放 $k$，网络需要知道它，所以 SenseNova 加了 noise-scale embedding。
+
+**SenseNova 的数字。** JiT 方向上 $\operatorname{logit}t\sim\mathcal N(-0.8,0.8^2)$，$t=1-\sigma$。因为 $\operatorname{logit}(1-\sigma)=\ln\frac{1-\sigma}{\sigma}=-\operatorname{logit}\sigma$，所以 $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$。再平移 $\ln c$，$c=\sqrt{L/64}$：
+
+- $L=1024$：$c=4$，均值 $0.8+\ln4\approx0.8+1.39=2.19$。第 5、6 节的 logit-normal(2.19, 0.8) 就是这么来的。
+- $L=4096$：$c=8$，均值 $0.8+\ln8\approx0.8+2.08=2.88$。正态分布的中位数是均值，sigmoid 单调，所以 $\sigma$ 的中位数是 $\operatorname{sigmoid}(2.88)\approx0.947$，干净图占比 $1-\sigma$ 的中位数约 0.053。
+
+**缩放 $\sigma$。** EDM 的加噪是 $x_0+\sigma_e\epsilon$，除以 $1+\sigma_e$ 得到 rectified flow 的 $\sigma=\sigma_e/(1+\sigma_e)$，也就是 $\sigma/(1-\sigma)=\sigma_e$。把 $\sigma_e$ 乘 $k$，就是把 $\sigma/(1-\sigma)$ 乘 $k$，logit 平移 $\ln k$，等于 shift $k$。$k=\sqrt{24}\approx4.90$。
+
+</details>
 
 Wan 2.2 用了两个专家网络（MoE），把这个思路推到了头：一个专门处理噪声多的那一段，一个专门处理噪声少的那一段，在 $\sigma$ 轴上一刀切开，各自只在自己那段上训练。相当于每个专家用一个截断的抽样分布。
 
@@ -269,7 +453,21 @@ $$
 
 <details class="derive"><summary>推导</summary>
 
-A 的单样本梯度是 $Z\,g_\theta(\sigma)$，$\sigma\sim q$，所以 $M_A=Z^2\,\mathbb E_q[r^2]=Z^2\int\frac{p\,w}{Z}r^2=Z\,\mathbb E_p[w\,r^2]$。B 的单样本梯度是 $w(\sigma)\,g_\theta(\sigma)$，$\sigma\sim p$，所以 $M_B=\mathbb E_p[w^2r^2]$。两者的平均值都是 $\mathbb E_p[w\,\nabla\ell]$。
+**第 1 步：A 的二阶矩。** A 的单样本梯度是 $Z\,g_\theta(\sigma)$，$\sigma\sim q$。先对 $x,\epsilon$ 取平均，再对 $\sigma$ 取平均（全期望公式）：
+
+$$
+M_A=\mathbb E_{\sigma\sim q}\Big[\mathbb E_{x,\epsilon}\|Z\,g_\theta(\sigma)\|^2\Big]=Z^2\int q\,r^2\,d\sigma=Z^2\int\frac{p\,w}{Z}\,r^2\,d\sigma=Z\,\mathbb E_p[w\,r^2].
+$$
+
+**第 2 步：B 的二阶矩。** B 的单样本梯度是 $w(\sigma)\,g_\theta(\sigma)$，$\sigma\sim p$：
+
+$$
+M_B=\mathbb E_{\sigma\sim p}\Big[w(\sigma)^2\,\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2\Big]=\mathbb E_p[w^2\,r^2].
+$$
+
+**第 3 步：两者的均值相同。** 由 1 节的推导，两者的期望都是 $\int p\,w\,\nabla_\theta\ell_\theta\,d\sigma=\nabla_\theta\mathcal L$（A 已经乘了 $Z$）。
+
+**第 4 步：二阶矩之差就是方差之差。** 对任意随机向量 $X$，$\mathbb E\|X\|^2=\operatorname{tr}\operatorname{Cov}(X)+\|\mathbb EX\|^2$。两者均值相同，所以 $M_B-M_A$ 正好等于两者总方差之差，这在任何 $\theta$ 处都成立。在最优解处均值为 0，二阶矩本身就是方差。
 
 </details>
 
@@ -283,6 +481,30 @@ $$
 ESS（effective sample size，有效样本比例）来自重要性采样，是一个 0 到 1 之间的数，衡量权重有多均匀。权重全都一样时 ESS = 1；权重越不均匀，ESS 越小，梯度越抖。举几个例子：均匀抽样、再用 logit-normal(0, 1) 的密度作权重，ESS 是 0.78。目标分布越集中，ESS 越小：SD3 加 shift 3 时是 0.56，SenseNova 在 $L=1024$ 时对应的分布只有 0.23。
 
 <div class="tw-mount" data-widget="ess"></div>
+
+<details class="derive"><summary>推导：比值为什么是 1/ESS，ESS 为什么叫有效样本比例</summary>
+
+**第 1 步：比值。** 设 $r(\sigma)^2\equiv r^2$ 是常数，可以提到期望外面：
+
+$$
+M_A=Z\,r^2\,\mathbb E_p[w]=r^2\,(\mathbb E_pw)^2,\qquad M_B=r^2\,\mathbb E_p[w^2],\qquad
+\frac{M_B}{M_A}=\frac{\mathbb E_p[w^2]}{(\mathbb E_pw)^2}=\frac{1}{\text{ESS}} .
+$$
+
+**第 2 步：$\text{ESS}\le1$。** 方差非负：$\operatorname{Var}_p(w)=\mathbb E_p[w^2]-(\mathbb E_pw)^2\ge0$，所以 $(\mathbb E_pw)^2\le\mathbb E_p[w^2]$。等号当且仅当 $w$ 是常数，也就是不加权。
+
+**第 3 步：为什么叫有效样本比例。** 设 $N$ 个样本 $X_i$ 独立、方差都是 $s^2$，加权平均 $\bar X=\sum_iw_iX_i/\sum_iw_i$ 的方差是
+
+$$
+\operatorname{Var}(\bar X)=\frac{\sum_iw_i^2\,s^2}{(\sum_iw_i)^2}=\frac{s^2}{N_\text{eff}},\qquad
+N_\text{eff}=\frac{(\sum_iw_i)^2}{\sum_iw_i^2} .
+$$
+
+不加权时 $N_\text{eff}=N$。$N_\text{eff}/N=\big(\frac1N\sum w_i\big)^2\big/\frac1N\sum w_i^2$，样本多时趋于 ESS。所以加权的 $N$ 个样本，噪声和不加权的 $N\cdot\text{ESS}$ 个样本一样。
+
+**第 4 步：文中的数字。** 基础分布是 $[0,1]$ 上的均匀分布，$p\equiv1$，权重 $w=p^*$。于是 $\mathbb E_pw=\int p^*=1$，$\mathbb E_p[w^2]=\int(p^*)^2$，$\text{ESS}=1\big/\int_0^1p^*(\sigma)^2\,d\sigma$。对三个 logit-normal 做数值积分，得到 0.776、0.564、0.225，即文中的 0.78、0.56、0.23。
+
+</details>
 
 <div class="key" id="r5">
 
@@ -298,13 +520,23 @@ $$
 
 <details class="derive"><summary>推导</summary>
 
-从 $\tilde q$ 抽样、乘 $p\,w/\tilde q$，平均梯度不变，二阶矩为
+**第 1 步：任意 $\tilde q$ 都无偏。** 从 $\tilde q$ 抽 $\sigma$，单样本梯度取 $\frac{p\,w}{\tilde q}\,g_\theta(\sigma)$。它的期望是 $\int\tilde q\cdot\frac{p\,w}{\tilde q}\,\nabla\ell=\int p\,w\,\nabla\ell$，和 A、B 一样（要求 $p\,w>0$ 的地方 $\tilde q>0$）。
+
+**第 2 步：二阶矩。** 和上面一样先对 $x,\epsilon$ 平均：
 
 $$
-M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
+M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\tilde q\cdot\frac{p^2w^2r^2}{\tilde q^2}\,d\sigma=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
 $$
 
-由 Cauchy–Schwarz 不等式，$\big(\int p\,w\,r\big)^2=\big(\int\frac{p\,w\,r}{\sqrt{\tilde q}}\sqrt{\tilde q}\big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\cdot\int\tilde q=M(\tilde q)$，当 $\tilde q\propto p\,w\,r$ 时取等号。A 和 B 都是它的特例（$\tilde q=q$ 和 $\tilde q=p$），所以 $M^*\le M_A$，$M^*\le M_B$。
+**第 3 步：下界（Cauchy–Schwarz）。** 对函数 $a,b$，$\big(\int ab\big)^2\le\int a^2\cdot\int b^2$，等号当且仅当 $a\propto b$。取 $a=p\,w\,r/\sqrt{\tilde q}$，$b=\sqrt{\tilde q}$：
+
+$$
+\Big(\int p\,w\,r\,d\sigma\Big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma\cdot\int\tilde q\,d\sigma=M(\tilde q)\cdot1 .
+$$
+
+**第 4 步：取等条件。** $a\propto b$ 即 $p\,w\,r/\sqrt{\tilde q}\propto\sqrt{\tilde q}$，即 $\tilde q\propto p\,w\,r$。代入 $\tilde q^*=p\,w\,r/K$，$K=\int p\,w\,r$：$M(\tilde q^*)=\int p^2w^2r^2\cdot\frac{K}{p\,w\,r}=K\int p\,w\,r=K^2$，正好达到下界。
+
+**第 5 步：和 A、B 比较。** A 是 $\tilde q=q$（权重 $p\,w/q=Z$），B 是 $\tilde q=p$（权重 $w$），都是这个估计量的特例，所以 $M^*\le M_A$，$M^*\le M_B$。若 $r$ 是常数，$\tilde q^*\propto p\,w\propto q$，最优分布就是 A。
 
 </details>
 
@@ -334,6 +566,24 @@ loss = loss * pipe.scheduler.training_weight(timestep)
 
 在 shift 5 的网格上均匀抽下标，等于先抽 $u\sim U(0,1)$，再令 $\sigma=5u/(1+4u)$。反过来解出 $u=\sigma/(5-4\sigma)$，$du/d\sigma=5/(5-4\sigma)^2$，所以抽到的 $\sigma$ 的密度是 $p(\sigma)\propto 5/(5-4\sigma)^2$，纯噪声那头被抽到的频率是干净那头的 25 倍。而钟形权重在 $\sigma=1$ 处是 0。也就是说，采样拼命往纯噪声那头抽，权重又把那头的 loss 乘得接近 0。结果见下图。
 
+<details class="derive"><summary>推导：抽样密度和图里的数字</summary>
+
+**第 1 步：变量替换。** 均匀抽网格下标，相当于 $u\sim U(0,1)$，$\sigma=g(u)=\dfrac{su}{1+(s-1)u}$。$g$ 单调递增，反解：$\sigma\big(1+(s-1)u\big)=su\Rightarrow\sigma=u\big(s-(s-1)\sigma\big)\Rightarrow u=\dfrac{\sigma}{s-(s-1)\sigma}$。
+
+**第 2 步：密度。** 单调变换的密度公式是 $p(\sigma)=p_u(u)\,\Big|\dfrac{du}{d\sigma}\Big|$，而 $p_u\equiv1$。用商的求导法则：
+
+$$
+\frac{du}{d\sigma}=\frac{\big(s-(s-1)\sigma\big)+(s-1)\sigma}{\big(s-(s-1)\sigma\big)^2}=\frac{s}{\big(s-(s-1)\sigma\big)^2}.
+$$
+
+$s=5$ 时 $p(\sigma)=5/(5-4\sigma)^2$，$p(0)=1/5$，$p(1)=5$，两端相差 25 倍。
+
+**第 3 步：$[0.9,1)$ 的样本占比。** $\sigma\ge0.9\iff u\ge\dfrac{0.9}{5-4\times0.9}=\dfrac{0.9}{1.4}\approx0.643$，而 $u$ 均匀，所以占比约 $1-0.643=0.357$，即 36%。
+
+**第 4 步：权重占比和 ESS。** 在 DiffSynth 的 1000 个网格点 $\sigma_i$ 上直接求和：权重占比是 $\sum_{\sigma_i\ge0.9}w_i\big/\sum_iw_i\approx0.10$；ESS 是 $(\sum_iw_i)^2\big/\big(1000\sum_iw_i^2\big)\approx0.69$（第 5.1 节第 3 步的公式）。真正起作用的分布 $p(\sigma)w(\sigma)$ 在 $\sigma\approx0.8$ 处最大。
+
+</details>
+
 <div class="tw-mount" data-widget="diffsynth">
 
 <figure>
@@ -359,6 +609,30 @@ $$
 2. **梯度越抖，步子越小。** 粗略地说，$\hat m\approx G$（梯度的平均值，也就是有用的信号），$\hat v\approx G^2+\operatorname{Var}$（Var 是梯度的方差），所以每个坐标的步长约为 $\eta\,|G|/\sqrt{G^2+\operatorname{Var}}$。信号一样时，方差越大，分母越大，步子越小。B 的方差更大，所以学习率相同时，它每一步走得更短。
 3. **偶尔的大梯度会影响很久。** 如果权重在某些 $\sigma$ 上特别大，偶尔会抽到一个特别大的梯度，$\hat v$ 跟着跳高。$\beta_2=0.999$ 时，$\hat v$ 大约记得最近 1000 步，这 1000 步里步长都被压小。EDM2 把 $\beta_2$ 调到 0.99，就是为了让 Adam 忘得快一点。
 
+<details class="derive"><summary>推导：三个后果，以及步长缩小 √(1/ESS) 倍</summary>
+
+下面忽略分母里很小的 $\varepsilon$，并且每个坐标分开看。
+
+**后果 1：整体缩放。** 把所有梯度乘 $c>0$。$\hat m$ 是梯度的线性组合，变成 $c\,\hat m$；$\hat v$ 是梯度平方的线性组合，变成 $c^2\hat v$，所以 $\sqrt{\hat v}$ 变成 $c\sqrt{\hat v}$。相除，$c$ 抵消，更新不变。
+
+**后果 2：方差压低步长。** 设各步的梯度独立同分布，均值 $G$、方差 $\operatorname{Var}$。$\hat m$ 和 $\hat v$ 是滑动平均（权重和为 1，偏差修正正是为此），所以 $\mathbb E[\hat m]=G$，$\mathbb E[\hat v]=\mathbb E[g^2]=\operatorname{Var}+G^2$（最后一步是方差的定义 $\operatorname{Var}=\mathbb E[g^2]-G^2$）。用期望代替随机量（滑动平均窗口长时成立），每步约为
+
+$$
+\eta\,\frac{G}{\sqrt{G^2+\operatorname{Var}}} .
+$$
+
+**后果 3：记忆长度。** $\hat v$ 给 $k$ 步之前的梯度平方的权重是 $(1-\beta_2)\beta_2^k$。平均年龄是
+
+$$
+\sum_{k\ge0}k\,(1-\beta_2)\beta_2^k=\frac{\beta_2}{1-\beta_2},
+$$
+
+$\beta_2=0.999$ 时约 1000 步，$\beta_2=0.99$ 时约 100 步。
+
+**步长缩小 $\sqrt{1/\text{ESS}}$ 倍。** 训练后期 $G\approx0$，$\hat v\approx\operatorname{Var}$。batch 大小为 $N$ 时，batch 平均梯度的方差是单样本方差除以 $N$，两种写法除以同一个 $N$。由 5.1 节，单样本方差之比 $\approx M_B/M_A=1/\text{ESS}$，所以 $\sqrt{\hat v_B}/\sqrt{\hat v_A}\approx\sqrt{1/\text{ESS}}$。学习率相同时，B 的步长约为 A 的 $\sqrt{\text{ESS}}$ 倍。这里假设噪声在各坐标上的相对分布两种写法差不多，所以总二阶矩之比也适用于单个坐标。
+
+</details>
+
 <div class="key" id="r6">
 
 用 Adam 时，权重整体乘多少无关紧要，但梯度方差变大会抬高 $\sqrt{\hat v}$，让每一步变短，大约短 $\sqrt{1/\text{ESS}}$ 倍。权重特别大的地方偶尔产生的大梯度，还会让之后很长一段时间的步长都偏小。
@@ -370,6 +644,44 @@ $$
 ### 5.4 两种办法的曲率相同
 
 还有一个问题：两种办法会不会让优化问题本身的形状不同？不会。描述 loss 曲面弯曲程度的是 Hessian（二阶导数矩阵），两种办法的平均 Hessian 都是 $\mathbb E_p[w(\sigma)\,H_\sigma]$，完全一样。所以 loss 曲面的形状、最优解、哪些方向难优化，全都相同。如果目标是二次函数，两种办法唯一的区别就是梯度噪声。下一节的实验就利用这一点，把梯度噪声单独拿出来测。
+
+<details class="derive"><summary>推导：两种写法的 Hessian 相同</summary>
+
+对 $\theta$ 求两次导，同样假设求导可以移进积分：
+
+$$
+\nabla_\theta^2\mathcal L=\int p\,w\,\nabla_\theta^2\ell_\theta\,d\sigma=\mathbb E_p\big[w\,H_\sigma\big],\qquad H_\sigma=\nabla_\theta^2\ell_\theta(\sigma).
+$$
+
+B 优化的就是 $\mathcal L$。A 优化的是 $\mathbb E_q[\ell]$，乘 $Z$ 后 Hessian 是 $Z\int\frac{p\,w}{Z}H_\sigma=\mathbb E_p[w\,H_\sigma]$，完全相同。
+
+</details>
+
+<details class="derive"><summary>推导：为什么"改权重"等于"缩小 batch"</summary>
+
+考虑二次目标 $\mathcal L(\theta)=\mathcal L^*+\frac12e^\top He$，$e=\theta-\theta^*$。batch 大小为 $N$ 的 SGD：
+
+$$
+e_{k+1}=e_k-\eta\big(He_k+\xi_k\big)=(I-\eta H)\,e_k-\eta\,\xi_k ,
+$$
+
+$\xi_k$ 是 batch 平均梯度的噪声，均值 0、协方差 $\Sigma/N$，$\Sigma$ 是单样本梯度在最优解处的协方差，且 $\operatorname{tr}\Sigma=M$（最优解处均值为 0，二阶矩等于总方差）。
+
+**第 1 步：稳态协方差。** 记 $P=\mathbb E[e_ke_k^\top]$，稳态时 $P$ 不随 $k$ 变。噪声和当前误差独立，所以
+
+$$
+P=(I-\eta H)P(I-\eta H)+\eta^2\frac{\Sigma}{N}
+\quad\Longrightarrow\quad
+HP+PH=\eta\,HPH+\eta\frac{\Sigma}{N}.
+$$
+
+**第 2 步：小学习率近似。** $\eta HPH$ 比 $HP$ 小一个 $\eta$ 的量级，略去得 $HP+PH\approx\eta\Sigma/N$。两边取迹，$\operatorname{tr}(HP)=\operatorname{tr}(PH)$，所以 $\operatorname{tr}(HP)\approx\eta\operatorname{tr}(\Sigma)/(2N)$。
+
+**第 3 步：excess。** $\mathbb E[\mathcal L-\mathcal L^*]=\frac12\mathbb E[e^\top He]=\frac12\operatorname{tr}(HP)\approx\dfrac{\eta\,M}{4N}$。它只通过 $M/N$ 依赖梯度噪声。
+
+**第 4 步：比较。** B 用 batch $N$：$M_B/N=M_A/(N\cdot\text{ESS})$，和 A 用 batch $N\cdot\text{ESS}$ 完全一样。由 5.4 节第一个推导，两者的 $H$ 也相同，所以整个训练动态相同。
+
+</details>
 
 ## 6. 一个能算出最优解的小实验
 
@@ -394,7 +706,7 @@ $$
 - **A**：直接按 $p^*$ 抽，不加权（改采样）。
 - **B**：按一个基础分布抽，乘 $p^*/\text{基础分布}$（改权重）。前三行的基础分布是均匀分布；DiffSynth 那一行就用它原本的实现。
 - **C**：按 5.1 节的最优分布 $\tilde q^{\,*}\propto p^*\cdot r$ 抽，再乘 $p^*/\tilde q^{\,*}$。$r(\sigma)$ 是在最优解处测的，实际训练时拿不到，所以这是一个"作弊"的理论上限。
-- **E**：和 A 一样，但 batch 缩小到 $64\times\text{ESS}$，用来检验"B 是不是就等于 batch 变小的 A"。
+- **E**：和 A 一样，但 batch 缩小到 $64\times\text{ESS}$，用来检验"B 是不是就等于 batch 变小的 A"。理论依据见 5.4 节的第二个推导。
 
 <div class="setup">
 

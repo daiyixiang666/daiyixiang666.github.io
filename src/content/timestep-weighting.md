@@ -57,6 +57,36 @@ $$
 
 In other words, "draw from $p$ and multiply by $w$" and "draw from $q$ with no weight" compute the same thing, up to the constant $Z$.
 
+<details class="derive"><summary>Derivation: the expected gradients differ only by the constant Z</summary>
+
+**Step 1: $q$ is a valid distribution.** Assume the weights are non-negative, $w(\sigma)\ge0$, and $Z=\mathbb E_p[w]>0$. Then $q=p\,w/Z\ge0$, and
+
+$$
+\int q(\sigma)\,d\sigma=\frac{1}{Z}\int p(\sigma)\,w(\sigma)\,d\sigma=\frac{1}{Z}\,\mathbb E_p[w]=\frac{Z}{Z}=1 .
+$$
+
+**Step 2: the gradient of the objective.** Assume $\ell_\theta(\sigma)$ is differentiable in $\theta$ with an integrable gradient, so the derivative can move inside the integral (dominated convergence):
+
+$$
+\nabla_\theta\mathcal L=\nabla_\theta\int p\,w\,\ell_\theta\,d\sigma=\int p(\sigma)\,w(\sigma)\,\nabla_\theta\ell_\theta(\sigma)\,d\sigma .
+$$
+
+**Step 3: form B (draw from $p$, multiply by $w$).** The per-sample gradient is $w(\sigma)\nabla_\theta\ell_\theta(\sigma)$ with $\sigma\sim p$. Its expectation is
+
+$$
+\mathbb E_{\sigma\sim p}\big[w\,\nabla_\theta\ell_\theta\big]=\int p\,w\,\nabla_\theta\ell_\theta\,d\sigma=\nabla_\theta\mathcal L .
+$$
+
+**Step 4: form A (draw from $q$, no weight).** The per-sample gradient is $\nabla_\theta\ell_\theta(\sigma)$ with $\sigma\sim q$. Substituting $q=p\,w/Z$:
+
+$$
+\mathbb E_{\sigma\sim q}\big[\nabla_\theta\ell_\theta\big]=\int\frac{p\,w}{Z}\,\nabla_\theta\ell_\theta\,d\sigma=\frac{1}{Z}\,\nabla_\theta\mathcal L .
+$$
+
+**Conclusion.** The two expected gradients point the same way and differ in size by a factor $Z$. Multiplying A's gradient by $Z$ (equivalently, its learning rate) makes the expectations identical. The points where the gradient vanishes are the same too, so the optimum is the same.
+
+</details>
+
 <div class="key" id="r1">
 
 The training objective depends only on the product "sampling distribution × weight", $p\cdot w$. "Draw from $p$, multiply by $w$" and "draw from $q\propto p\,w$, no weight" optimize the same function, and their average gradients differ only by the constant $Z$. So they have the same optimum, and on average each step goes in the same direction.
@@ -88,7 +118,30 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-From $x_\sigma=(1-\sigma)x+\sigma\epsilon$ and $v=\epsilon-x$, substituting $\epsilon=x+v$ into the first gives $x_\sigma=x+\sigma v$, so $x=x_\sigma-\sigma v$; then $\epsilon=x+v$ gives $\epsilon=x_\sigma+(1-\sigma)v$. The network's $\hat x$ and $\hat\epsilon$ come from $\hat v$ by the same formulas. Subtracting: $\hat x-x=-\sigma(\hat v-v)$ and $\hat\epsilon-\epsilon=(1-\sigma)(\hat v-v)$. Square both.
+**Step 1: write $x$ in terms of $v$.** From $v=\epsilon-x$ we get $\epsilon=x+v$. Substitute into $x_\sigma=(1-\sigma)x+\sigma\epsilon$:
+
+$$
+x_\sigma=(1-\sigma)x+\sigma(x+v)=x+\sigma v
+\quad\Longrightarrow\quad
+x=x_\sigma-\sigma v .
+$$
+
+**Step 2: write $\epsilon$ in terms of $v$.** Using $\epsilon=x+v$ again:
+
+$$
+\epsilon=(x_\sigma-\sigma v)+v=x_\sigma+(1-\sigma)v .
+$$
+
+**Step 3: the network's predictions use the same formulas.** When the network outputs $\hat v$, define $\hat x=x_\sigma-\sigma\hat v$ and $\hat\epsilon=x_\sigma+(1-\sigma)\hat v$. Note that $x_\sigma$ is the network's input, so it is the same quantity for the true and predicted values.
+
+**Step 4: subtract; $x_\sigma$ cancels.**
+
+$$
+\hat x-x=(x_\sigma-\sigma\hat v)-(x_\sigma-\sigma v)=-\sigma(\hat v-v),\qquad
+\hat\epsilon-\epsilon=(1-\sigma)(\hat v-v).
+$$
+
+**Step 5: take squared norms.** For any constant $c$ and vector $a$, $\|c\,a\|^2=c^2\|a\|^2$. So $\|\hat x-x\|^2=\sigma^2\|\hat v-v\|^2$ and $\|\hat\epsilon-\epsilon\|^2=(1-\sigma)^2\|\hat v-v\|^2$.
 
 </details>
 
@@ -115,15 +168,38 @@ loss = torch.mean((weights * (latent_pred - latent) ** 2).reshape(batch_size, -1
 
 In DDPM's way of adding noise (the VP path), $\bar\alpha$ is the fraction of clean signal. Under this path, $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$, so $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$. Multiplying by $1/(1-\bar\alpha)$ turns it back into the unweighted v error. NVIDIA Cosmos-Predict2's $(1+\sigma)^2/\sigma^2$ is the same: applied to the $\hat x_0$ error, it exactly cancels the conversion factor.
 
-<details class="derive"><summary>Derivation: the conversion on the VP path</summary>
+<details class="derive"><summary>Derivation: the conversion on the VP path, and Cosmos's weight</summary>
 
-The VP path is $x_t=\sqrt{\bar\alpha}\,x_0+\sqrt{1-\bar\alpha}\,\epsilon$, and the v-prediction target is $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x_0$. Check directly:
+**CogVideoX.** DDPM's VP path is $x_t=\sqrt{\bar\alpha}\,x_0+\sqrt{1-\bar\alpha}\,\epsilon$, and the v-prediction target is defined as $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x_0$.
+
+Step 1, compute the two terms separately:
 
 $$
-\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,v=\bar\alpha\,x_0+(1-\bar\alpha)\,x_0=x_0 ,
+\sqrt{\bar\alpha}\,x_t=\bar\alpha\,x_0+\sqrt{\bar\alpha(1-\bar\alpha)}\,\epsilon,\qquad
+\sqrt{1-\bar\alpha}\,v=\sqrt{\bar\alpha(1-\bar\alpha)}\,\epsilon-(1-\bar\alpha)\,x_0 .
 $$
 
-so $\hat x_0=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v$, and subtracting gives $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$.
+Step 2, subtract; the $\epsilon$ terms cancel:
+
+$$
+\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,v=\bar\alpha\,x_0+(1-\bar\alpha)\,x_0=x_0 .
+$$
+
+Step 3, the code uses the same formula to get $\hat x_0=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v$ from $\hat v$. Subtracting step 2 gives $\hat x_0-x_0=-\sqrt{1-\bar\alpha}\,(\hat v-v)$; squaring gives $\|\hat x_0-x_0\|^2=(1-\bar\alpha)\|\hat v-v\|^2$.
+
+Step 4, multiply by the weight in the code:
+
+$$
+\frac{1}{1-\bar\alpha}\,\|\hat x_0-x_0\|^2=\frac{1-\bar\alpha}{1-\bar\alpha}\,\|\hat v-v\|^2=\|\hat v-v\|^2 .
+$$
+
+**Cosmos-Predict2.** It uses EDM's noise scale $\sigma_e$ (not limited to $[0,1]$): noise is added as $x_0+\sigma_e\epsilon$, then divided by $1+\sigma_e$ to get the rectified-flow input
+
+$$
+\frac{x_0+\sigma_e\epsilon}{1+\sigma_e}=(1-\sigma)\,x_0+\sigma\,\epsilon,\qquad \sigma=\frac{\sigma_e}{1+\sigma_e}.
+$$
+
+By the first derivation above, $\|\hat x_0-x_0\|^2=\sigma^2\|\hat v-v\|^2=\dfrac{\sigma_e^2}{(1+\sigma_e)^2}\|\hat v-v\|^2$. Multiplying by the weight $(1+\sigma_e)^2/\sigma_e^2$ gives exactly $\|\hat v-v\|^2$.
 
 </details>
 
@@ -147,11 +223,63 @@ $$
 
 So $\lambda\cdot c_\text{out}^2=1$: measured on the network's own output $F_\theta$, every noise level has weight 1. The paper's reason is that this makes the loss about the same size at every noise level when training starts. This is often called preconditioning, meaning the scale of the problem is evened out before optimizing.
 
+<details class="derive"><summary>Derivation: why λ = 1/c_out² means weight 1 on the network output</summary>
+
+EDM's coefficients are
+
+$$
+c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\qquad
+c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}} .
+$$
+
+**Step 1: rewrite the loss in terms of $F_\theta$.** The network input is $y=x+\sigma\epsilon$ and the output is $D=c_\text{skip}\,y+c_\text{out}F_\theta$. So
+
+$$
+D-x=c_\text{out}\Big(F_\theta-\underbrace{\frac{x-c_\text{skip}\,y}{c_\text{out}}}_{F_\text{target}}\Big),\qquad
+\lambda\,\|D-x\|^2=\lambda\,c_\text{out}^2\,\|F_\theta-F_\text{target}\|^2=\|F_\theta-F_\text{target}\|^2 ,
+$$
+
+where the last step uses $\lambda=1/c_\text{out}^2$. So for the network's own output, every noise level has weight 1.
+
+**Step 2: $F_\text{target}$ has variance 1.** Let each coordinate of $x$ have variance $\sigma_\text{data}^2$, with $\epsilon$ standard Gaussian and independent of $x$. $x-c_\text{skip}y=(1-c_\text{skip})x-c_\text{skip}\sigma\epsilon$, and the variance of a sum of independent variables is the sum of their variances:
+
+$$
+\operatorname{Var}(x-c_\text{skip}y)=(1-c_\text{skip})^2\sigma_\text{data}^2+c_\text{skip}^2\sigma^2 .
+$$
+
+Substituting $1-c_\text{skip}=\sigma^2/(\sigma^2+\sigma_\text{data}^2)$:
+
+$$
+\frac{\sigma^4\sigma_\text{data}^2+\sigma_\text{data}^4\sigma^2}{(\sigma^2+\sigma_\text{data}^2)^2}
+=\frac{\sigma^2\sigma_\text{data}^2(\sigma^2+\sigma_\text{data}^2)}{(\sigma^2+\sigma_\text{data}^2)^2}
+=\frac{\sigma^2\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2}=c_\text{out}^2 .
+$$
+
+So $\operatorname{Var}(F_\text{target})=c_\text{out}^2/c_\text{out}^2=1$, independent of $\sigma$. The target the network fits has the same size at every noise level, and with weight 1, the loss starts out on the same scale at every noise level.
+
+</details>
+
 EDM2 (Karras et al., 2024) found that this balance only holds at the start. After training for a while, the losses at different noise levels grow and shrink on their own and are uneven again. Its fix is to learn one more number $u(\sigma)$ for each $\sigma$ and change the loss to $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$. At the optimum, $e^{u}$ equals that noise level's current average loss, so each noise level's loss is divided by its own size and stays around 1. EDM2 also changed Adam's $\beta_2$ from 0.999 to 0.99. $\beta_2$ sets how long Adam remembers the gradient size, and lowering it lets Adam keep up with changes in gradient size faster. Section 5 comes back to this.
 
 <details class="derive"><summary>Derivation: why e^u ends up equal to the average loss</summary>
 
-Let $L(\sigma)=\mathbb E[\lambda(\sigma)\,\ell]$. Differentiating in $u$: $-L\,e^{-u}+1=0$, so the optimal $e^{u}=L$. The gradient with respect to the network parameters is then $\nabla_\theta L/e^{u}=\nabla_\theta L/L$: each noise level's loss is divided by its own current size.
+Fix one noise level $\sigma$ and let $L=\mathbb E[\lambda(\sigma)\,\ell]$ be its current average weighted loss. $u$ appears only in this noise level's term:
+
+$$
+J(u)=e^{-u}L+u .
+$$
+
+**Step 1: differentiate in $u$ and set to zero.** $\dfrac{dJ}{du}=-e^{-u}L+1=0$, so $e^{u}=L$.
+
+**Step 2: check it is a minimum.** $\dfrac{d^2J}{du^2}=e^{-u}L>0$ (since $L>0$), so this is the unique minimum.
+
+**Step 3: the gradient for the network parameters there.** $u$ does not depend on $\theta$, so
+
+$$
+\nabla_\theta J=e^{-u}\,\nabla_\theta L=\frac{\nabla_\theta L}{L}=\nabla_\theta\log L .
+$$
+
+Each noise level contributes the relative change of its own loss. If its loss is 10 times larger overall, this gradient does not change, so the noise levels stay balanced automatically.
 
 </details>
 
@@ -162,6 +290,18 @@ $$
 $$
 
 This does not depend on $\sigma$. Whatever the noise level, the thing being predicted has the same size, so the loss is naturally on the same scale. That is why almost every flow-matching codebase in Appendix A sets $w=1$: the scale is already aligned and there is no need for a weight. The $1/\sigma^2$ in JiT and SenseNova follows the same logic: it converts the error on x back to v, whose size is constant.
+
+<details class="derive"><summary>Derivation: the variance of v does not depend on σ</summary>
+
+For random variables $a,b$, $\operatorname{Var}(a-b)=\operatorname{Var}(a)+\operatorname{Var}(b)-2\operatorname{Cov}(a,b)$. Take $a=\epsilon$, $b=x$: the noise is drawn independently of the data, so $\operatorname{Cov}(\epsilon,x)=0$, and on each coordinate
+
+$$
+\operatorname{Var}(v)=\operatorname{Var}(\epsilon)+\operatorname{Var}(x)=1+\sigma_\text{data}^2 .
+$$
+
+The definition $v=\epsilon-x$ does not involve $\sigma$ at all, so its distribution is the same at every noise level. By contrast, for x-prediction the input is the answer as $\sigma\to0$ and the error goes to 0; ε-prediction behaves the same way as $\sigma\to1$. Their loss size varies with $\sigma$, and a weight has to make up for it.
+
+</details>
 
 <div class="key" id="r3">
 
@@ -195,13 +335,23 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-$1-\operatorname{shift}_s(\sigma)=\dfrac{1+(s-1)\sigma-s\sigma}{1+(s-1)\sigma}=\dfrac{1-\sigma}{1+(s-1)\sigma}$, so
+**Step 1: compute $1-\operatorname{shift}_s(\sigma)$.** Over a common denominator:
 
 $$
-\frac{\operatorname{shift}_s(\sigma)}{1-\operatorname{shift}_s(\sigma)}=\frac{s\,\sigma}{1-\sigma},
+1-\frac{s\sigma}{1+(s-1)\sigma}=\frac{1+(s-1)\sigma-s\sigma}{1+(s-1)\sigma}=\frac{1-\sigma}{1+(s-1)\sigma}.
 $$
 
-and taking logs gives the result. FLUX's form $e^\mu/(e^\mu+1/\sigma-1)$, with numerator and denominator multiplied by $\sigma$, becomes $e^\mu\sigma/(1+(e^\mu-1)\sigma)$, which is the shift with $s=e^\mu$.
+**Step 2: take the ratio.** Dividing, the denominator $1+(s-1)\sigma$ cancels:
+
+$$
+\frac{\operatorname{shift}_s(\sigma)}{1-\operatorname{shift}_s(\sigma)}=\frac{s\,\sigma}{1-\sigma}.
+$$
+
+**Step 3: take logs.** $\ln(ab)=\ln a+\ln b$, so $\operatorname{logit}\operatorname{shift}_s(\sigma)=\ln s+\ln\dfrac{\sigma}{1-\sigma}=\operatorname{logit}\sigma+\ln s$.
+
+**Step 4: the effect on the distribution.** If $\sigma$ follows logit-normal$(m,\text{std})$, i.e. $Z=\operatorname{logit}\sigma\sim\mathcal N(m,\text{std}^2)$, then $\operatorname{logit}\operatorname{shift}_s(\sigma)=Z+\ln s\sim\mathcal N(m+\ln s,\text{std}^2)$, which is logit-normal$(m+\ln s,\text{std})$.
+
+**FLUX's form.** Multiplying the numerator and denominator of $e^\mu/(e^\mu+1/\sigma-1)$ by $\sigma$ gives $e^\mu\sigma/(e^\mu\sigma+1-\sigma)=e^\mu\sigma/(1+(e^\mu-1)\sigma)$, exactly the shift with $s=e^\mu$.
 
 </details>
 
@@ -230,13 +380,25 @@ The higher the resolution, the more noise is needed. The reason is that neighbor
 
 <details class="derive"><summary>Derivation: an image with all pixels equal</summary>
 
-Suppose every pixel equals the same value $c$. Each pixel observes $z_i=(1-\sigma)c+\sigma\epsilon_i$. Estimating $c$ by averaging $n$ pixels gives an error with standard deviation $\dfrac{\sigma}{(1-\sigma)\sqrt n}$. To make the uncertainty with $m$ pixels match that with $n$ pixels, we need
+**Step 1: the observations.** Suppose every pixel equals the same value $c$, and each pixel gets independent noise: $z_i=(1-\sigma)c+\sigma\epsilon_i$, with $\epsilon_i$ independent standard Gaussians.
+
+**Step 2: estimate $c$ from $n$ pixels.** The natural estimate averages and divides by $1-\sigma$:
 
 $$
-\frac{\sigma_m}{1-\sigma_m}=\sqrt{\frac mn}\cdot\frac{\sigma_n}{1-\sigma_n},
+\hat c=\frac{1}{(1-\sigma)\,n}\sum_{i=1}^n z_i=c+\frac{\sigma}{1-\sigma}\cdot\frac1n\sum_{i=1}^n\epsilon_i .
 $$
 
-which is a logit translation of $\ln\sqrt{m/n}$. By Result 4, that is exactly the shift with $s=\sqrt{m/n}$.
+The average of $n$ independent standard Gaussians has variance $1/n$, i.e. standard deviation $1/\sqrt n$. So the estimate's error has standard deviation $\dfrac{\sigma}{(1-\sigma)\sqrt n}$. The more pixels, the easier it is to see $c$ at the same $\sigma$.
+
+**Step 3: require both resolutions to be equally hard.** Set the error with $m$ pixels at $\sigma_m$ equal to the error with $n$ pixels at $\sigma_n$:
+
+$$
+\frac{\sigma_m}{(1-\sigma_m)\sqrt m}=\frac{\sigma_n}{(1-\sigma_n)\sqrt n}
+\quad\Longrightarrow\quad
+\frac{\sigma_m}{1-\sigma_m}=\sqrt{\frac mn}\cdot\frac{\sigma_n}{1-\sigma_n}.
+$$
+
+**Step 4: take logs.** $\operatorname{logit}\sigma_m=\operatorname{logit}\sigma_n+\ln\sqrt{m/n}$. By Result 4 this is the shift with $s=\sqrt{m/n}$. From 256² to 1024² the pixel count grows 16 times, so $s=\sqrt{16}=4$.
 
 </details>
 
@@ -245,6 +407,28 @@ The code in Appendix A writes this idea in three forms:
 - **A direct shift**: SD3/SD3.5 use a fixed 3. FLUX at inference interpolates $\mu$ linearly in the token count (0.5 at 256 tokens, 1.15 at 4096 tokens, so $s$ goes from 1.65 to 3.16). Open-Sora 2.0 trains with $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$, which also counts the number of frames $T$. LTX-2 sets the logit mean from the total token count.
 - **Scaling up the noise**: JiT and SenseNova do not shift. They multiply the noise by a factor $c$: $(1-\sigma)x+c\,\sigma\epsilon$. Making the noise $c$ times larger multiplies $\sigma/(1-\sigma)$ by $c$, which in logit coordinates is a translation by $\ln c$, the same effect as shift $c$. SenseNova's released launch scripts use $c=\sqrt{L/64}$, where $L$ is the number of image tokens. Its base sampling distribution follows JiT: logit-normal(−0.8, 0.8) in JiT's direction ($t=1$ clean). At $L=4096$, $c=8$, which moves the logit mean another $\ln 8\approx2.08$ toward noise, to −2.88; in the drawn samples, the median fraction of clean image is only about 0.05. Unlike a shift, scaling the noise also changes the size of the network's input, so SenseNova adds an embedding that tells the network the current $c$.
 - **Scaling $\sigma$**: for video, Cosmos-Predict2 multiplies EDM's $\sigma$ by $\sqrt{24}$, which works out to roughly a shift of 4.9.
+
+<details class="derive"><summary>Derivation: why the three forms are equivalent, and the numbers in the text</summary>
+
+**FLUX's $\mu$.** By the derivation above, the dynamic shift is $s=e^\mu$: $e^{0.5}\approx1.65$ and $e^{1.15}\approx3.16$.
+
+**Scaling the noise.** The input is $(1-\sigma)x+c\,\sigma\epsilon$. Let $k=1-\sigma+c\sigma>0$ and divide the input by $k$:
+
+$$
+\frac{(1-\sigma)x+c\sigma\epsilon}{k}=(1-\sigma')\,x+\sigma'\epsilon,\qquad
+\sigma'=\frac{c\sigma}{1-\sigma+c\sigma},\quad 1-\sigma'=\frac{1-\sigma}{1-\sigma+c\sigma}.
+$$
+
+So the noise-scaled input is the standard path's input at $\sigma'$, times a constant $k$. Dividing the two gives $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$, and taking logs, $\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$, the same as shift $c$. The only difference is the extra overall scale $k$, which the network needs to know; that is why SenseNova adds a noise-scale embedding.
+
+**SenseNova's numbers.** In JiT's direction, $\operatorname{logit}t\sim\mathcal N(-0.8,0.8^2)$ with $t=1-\sigma$. Since $\operatorname{logit}(1-\sigma)=\ln\frac{1-\sigma}{\sigma}=-\operatorname{logit}\sigma$, we have $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$. Then move by $\ln c$ with $c=\sqrt{L/64}$:
+
+- $L=1024$: $c=4$, mean $0.8+\ln4\approx0.8+1.39=2.19$. This is where the logit-normal(2.19, 0.8) in Sections 5 and 6 comes from.
+- $L=4096$: $c=8$, mean $0.8+\ln8\approx0.8+2.08=2.88$. A normal distribution's median is its mean, and the sigmoid is monotone, so the median $\sigma$ is $\operatorname{sigmoid}(2.88)\approx0.947$ and the median clean fraction $1-\sigma$ is about 0.053.
+
+**Scaling $\sigma$.** EDM adds noise as $x_0+\sigma_e\epsilon$; dividing by $1+\sigma_e$ gives the rectified-flow $\sigma=\sigma_e/(1+\sigma_e)$, i.e. $\sigma/(1-\sigma)=\sigma_e$. Multiplying $\sigma_e$ by $k$ multiplies $\sigma/(1-\sigma)$ by $k$, a logit move of $\ln k$, which is shift $k$. Here $k=\sqrt{24}\approx4.90$.
+
+</details>
 
 Wan 2.2 takes this idea all the way with two expert networks (MoE): one handles the high-noise range and the other the low-noise range. The $\sigma$ axis is cut in two, and each expert trains only on its own side, which amounts to each expert using a truncated sampling distribution.
 
@@ -269,7 +453,21 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-A's per-sample gradient is $Z\,g_\theta(\sigma)$ with $\sigma\sim q$, so $M_A=Z^2\,\mathbb E_q[r^2]=Z^2\int\frac{p\,w}{Z}r^2=Z\,\mathbb E_p[w\,r^2]$. B's per-sample gradient is $w(\sigma)\,g_\theta(\sigma)$ with $\sigma\sim p$, so $M_B=\mathbb E_p[w^2r^2]$. Both have average $\mathbb E_p[w\,\nabla\ell]$.
+**Step 1: A's second moment.** A's per-sample gradient is $Z\,g_\theta(\sigma)$ with $\sigma\sim q$. Average over $x,\epsilon$ first, then over $\sigma$ (law of total expectation):
+
+$$
+M_A=\mathbb E_{\sigma\sim q}\Big[\mathbb E_{x,\epsilon}\|Z\,g_\theta(\sigma)\|^2\Big]=Z^2\int q\,r^2\,d\sigma=Z^2\int\frac{p\,w}{Z}\,r^2\,d\sigma=Z\,\mathbb E_p[w\,r^2].
+$$
+
+**Step 2: B's second moment.** B's per-sample gradient is $w(\sigma)\,g_\theta(\sigma)$ with $\sigma\sim p$:
+
+$$
+M_B=\mathbb E_{\sigma\sim p}\Big[w(\sigma)^2\,\mathbb E_{x,\epsilon}\|g_\theta(\sigma)\|^2\Big]=\mathbb E_p[w^2\,r^2].
+$$
+
+**Step 3: the means are the same.** By the derivation in Section 1, both have expectation $\int p\,w\,\nabla_\theta\ell_\theta\,d\sigma=\nabla_\theta\mathcal L$ (A already multiplied by $Z$).
+
+**Step 4: the difference in second moments is the difference in variances.** For any random vector $X$, $\mathbb E\|X\|^2=\operatorname{tr}\operatorname{Cov}(X)+\|\mathbb EX\|^2$. The means are equal, so $M_B-M_A$ is exactly the difference in total variance, at every $\theta$. At the optimum the mean is 0, so the second moment is the variance itself.
 
 </details>
 
@@ -283,6 +481,30 @@ $$
 ESS (effective sample size) comes from importance sampling. It is a number between 0 and 1 that measures how even the weights are. If all weights are equal, ESS = 1; the more uneven they are, the smaller the ESS and the noisier the gradient. Some examples: sampling uniformly and weighting by the logit-normal(0, 1) density gives an ESS of 0.78. The more concentrated the target distribution, the smaller the ESS: 0.56 for SD3 with shift 3, and only 0.23 for SenseNova's distribution at $L=1024$.
 
 <div class="tw-mount" data-widget="ess"></div>
+
+<details class="derive"><summary>Derivation: why the ratio is 1/ESS, and why ESS is called the effective sample fraction</summary>
+
+**Step 1: the ratio.** If $r(\sigma)^2\equiv r^2$ is constant, it comes out of the expectations:
+
+$$
+M_A=Z\,r^2\,\mathbb E_p[w]=r^2\,(\mathbb E_pw)^2,\qquad M_B=r^2\,\mathbb E_p[w^2],\qquad
+\frac{M_B}{M_A}=\frac{\mathbb E_p[w^2]}{(\mathbb E_pw)^2}=\frac{1}{\text{ESS}} .
+$$
+
+**Step 2: $\text{ESS}\le1$.** Variance is non-negative: $\operatorname{Var}_p(w)=\mathbb E_p[w^2]-(\mathbb E_pw)^2\ge0$, so $(\mathbb E_pw)^2\le\mathbb E_p[w^2]$. Equality holds if and only if $w$ is constant, i.e. no weighting.
+
+**Step 3: why "effective sample fraction".** Let $N$ samples $X_i$ be independent with common variance $s^2$. The weighted mean $\bar X=\sum_iw_iX_i/\sum_iw_i$ has variance
+
+$$
+\operatorname{Var}(\bar X)=\frac{\sum_iw_i^2\,s^2}{(\sum_iw_i)^2}=\frac{s^2}{N_\text{eff}},\qquad
+N_\text{eff}=\frac{(\sum_iw_i)^2}{\sum_iw_i^2} .
+$$
+
+Without weights $N_\text{eff}=N$. $N_\text{eff}/N=\big(\frac1N\sum w_i\big)^2\big/\frac1N\sum w_i^2$, which tends to ESS for many samples. So $N$ weighted samples are as noisy as $N\cdot\text{ESS}$ unweighted ones.
+
+**Step 4: the numbers in the text.** The base is the uniform distribution on $[0,1]$, $p\equiv1$, with weight $w=p^*$. Then $\mathbb E_pw=\int p^*=1$ and $\mathbb E_p[w^2]=\int(p^*)^2$, so $\text{ESS}=1\big/\int_0^1p^*(\sigma)^2\,d\sigma$. Numerical integration for the three logit-normals gives 0.776, 0.564 and 0.225, i.e. the 0.78, 0.56 and 0.23 in the text.
+
+</details>
 
 <div class="key" id="r5">
 
@@ -298,13 +520,23 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-Drawing from $\tilde q$ and multiplying by $p\,w/\tilde q$ leaves the average gradient unchanged, with second moment
+**Step 1: every $\tilde q$ is unbiased.** Draw $\sigma$ from $\tilde q$ and use the per-sample gradient $\frac{p\,w}{\tilde q}\,g_\theta(\sigma)$. Its expectation is $\int\tilde q\cdot\frac{p\,w}{\tilde q}\,\nabla\ell=\int p\,w\,\nabla\ell$, the same as A and B (this needs $\tilde q>0$ wherever $p\,w>0$).
+
+**Step 2: the second moment.** Averaging over $x,\epsilon$ first, as above:
 
 $$
-M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
+M(\tilde q)=\mathbb E_{\tilde q}\Big[\Big(\frac{p\,w}{\tilde q}\Big)^2r^2\Big]=\int\tilde q\cdot\frac{p^2w^2r^2}{\tilde q^2}\,d\sigma=\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma .
 $$
 
-By the Cauchy–Schwarz inequality, $\big(\int p\,w\,r\big)^2=\big(\int\frac{p\,w\,r}{\sqrt{\tilde q}}\sqrt{\tilde q}\big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\cdot\int\tilde q=M(\tilde q)$, with equality when $\tilde q\propto p\,w\,r$. A and B are special cases ($\tilde q=q$ and $\tilde q=p$), so $M^*\le M_A$ and $M^*\le M_B$.
+**Step 3: a lower bound (Cauchy–Schwarz).** For functions $a,b$, $\big(\int ab\big)^2\le\int a^2\cdot\int b^2$, with equality if and only if $a\propto b$. Take $a=p\,w\,r/\sqrt{\tilde q}$ and $b=\sqrt{\tilde q}$:
+
+$$
+\Big(\int p\,w\,r\,d\sigma\Big)^2\le\int\frac{p^2w^2r^2}{\tilde q}\,d\sigma\cdot\int\tilde q\,d\sigma=M(\tilde q)\cdot1 .
+$$
+
+**Step 4: when equality holds.** $a\propto b$ means $p\,w\,r/\sqrt{\tilde q}\propto\sqrt{\tilde q}$, i.e. $\tilde q\propto p\,w\,r$. Substituting $\tilde q^*=p\,w\,r/K$ with $K=\int p\,w\,r$: $M(\tilde q^*)=\int p^2w^2r^2\cdot\frac{K}{p\,w\,r}=K\int p\,w\,r=K^2$, which reaches the bound.
+
+**Step 5: compare with A and B.** A is $\tilde q=q$ (weight $p\,w/q=Z$) and B is $\tilde q=p$ (weight $w$); both are special cases of this estimator, so $M^*\le M_A$ and $M^*\le M_B$. If $r$ is constant, $\tilde q^*\propto p\,w\propto q$, and the optimal distribution is A.
 
 </details>
 
@@ -334,6 +566,24 @@ loss = loss * pipe.scheduler.training_weight(timestep)
 
 Drawing indices uniformly on a shift-5 grid is the same as drawing $u\sim U(0,1)$ and setting $\sigma=5u/(1+4u)$. Solving back gives $u=\sigma/(5-4\sigma)$ and $du/d\sigma=5/(5-4\sigma)^2$, so the density of the drawn $\sigma$ is $p(\sigma)\propto 5/(5-4\sigma)^2$: the pure-noise end is drawn 25 times as often as the clean end. But the bell weight is 0 at $\sigma=1$. So the sampling keeps drawing toward pure noise, and the weight multiplies the loss there by nearly 0. The figure shows the result.
 
+<details class="derive"><summary>Derivation: the sampling density and the numbers in the figure</summary>
+
+**Step 1: change of variables.** Drawing a grid index uniformly amounts to $u\sim U(0,1)$ and $\sigma=g(u)=\dfrac{su}{1+(s-1)u}$. $g$ is increasing; solving back: $\sigma\big(1+(s-1)u\big)=su\Rightarrow\sigma=u\big(s-(s-1)\sigma\big)\Rightarrow u=\dfrac{\sigma}{s-(s-1)\sigma}$.
+
+**Step 2: the density.** For a monotone change of variables, $p(\sigma)=p_u(u)\,\Big|\dfrac{du}{d\sigma}\Big|$, with $p_u\equiv1$. By the quotient rule:
+
+$$
+\frac{du}{d\sigma}=\frac{\big(s-(s-1)\sigma\big)+(s-1)\sigma}{\big(s-(s-1)\sigma\big)^2}=\frac{s}{\big(s-(s-1)\sigma\big)^2}.
+$$
+
+With $s=5$, $p(\sigma)=5/(5-4\sigma)^2$, $p(0)=1/5$ and $p(1)=5$: the two ends differ by a factor of 25.
+
+**Step 3: the share of samples in $[0.9,1)$.** $\sigma\ge0.9\iff u\ge\dfrac{0.9}{5-4\times0.9}=\dfrac{0.9}{1.4}\approx0.643$, and $u$ is uniform, so the share is about $1-0.643=0.357$, i.e. 36%.
+
+**Step 4: the weight share and the ESS.** Summing directly over DiffSynth's 1000 grid points $\sigma_i$: the weight share is $\sum_{\sigma_i\ge0.9}w_i\big/\sum_iw_i\approx0.10$, and the ESS is $(\sum_iw_i)^2\big/\big(1000\sum_iw_i^2\big)\approx0.69$ (the formula from step 3 in Section 5.1). The effective distribution $p(\sigma)w(\sigma)$ peaks at $\sigma\approx0.8$.
+
+</details>
+
 <div class="tw-mount" data-widget="diffsynth">
 
 <figure>
@@ -359,6 +609,30 @@ where $\hat m$ is a moving average of the gradient and $\hat v$ is a moving aver
 2. **The noisier the gradient, the shorter the step.** Roughly, $\hat m\approx G$ (the average gradient, i.e. the useful signal) and $\hat v\approx G^2+\operatorname{Var}$ (Var is the gradient's variance), so each coordinate's step is about $\eta\,|G|/\sqrt{G^2+\operatorname{Var}}$. With the same signal, more variance means a larger denominator and a shorter step. B has more variance, so at the same learning rate each of its steps is shorter.
 3. **An occasional large gradient has a long-lasting effect.** If the weight is very large at some $\sigma$, now and then a very large gradient gets drawn, and $\hat v$ jumps with it. With $\beta_2=0.999$, $\hat v$ remembers roughly the last 1000 steps, and the step size stays small for all of them. EDM2 lowered $\beta_2$ to 0.99 precisely to make Adam forget faster.
 
+<details class="derive"><summary>Derivation: the three consequences, and the √(1/ESS) shorter step</summary>
+
+Below, ignore the small $\varepsilon$ in the denominator and look at one coordinate at a time.
+
+**Consequence 1: overall scale.** Multiply every gradient by $c>0$. $\hat m$ is a linear combination of gradients, so it becomes $c\,\hat m$; $\hat v$ is a linear combination of squared gradients, so it becomes $c^2\hat v$ and $\sqrt{\hat v}$ becomes $c\sqrt{\hat v}$. In the ratio $c$ cancels, and the update is unchanged.
+
+**Consequence 2: variance shortens the step.** Suppose the gradients at different steps are i.i.d. with mean $G$ and variance $\operatorname{Var}$. $\hat m$ and $\hat v$ are moving averages whose weights sum to 1 (that is what the bias correction ensures), so $\mathbb E[\hat m]=G$ and $\mathbb E[\hat v]=\mathbb E[g^2]=\operatorname{Var}+G^2$ (the last step is the definition $\operatorname{Var}=\mathbb E[g^2]-G^2$). Replacing the random quantities by their expectations (reasonable when the averaging window is long), each step is about
+
+$$
+\eta\,\frac{G}{\sqrt{G^2+\operatorname{Var}}} .
+$$
+
+**Consequence 3: memory length.** $\hat v$ gives the squared gradient from $k$ steps ago weight $(1-\beta_2)\beta_2^k$. The average age is
+
+$$
+\sum_{k\ge0}k\,(1-\beta_2)\beta_2^k=\frac{\beta_2}{1-\beta_2},
+$$
+
+about 1000 steps for $\beta_2=0.999$ and about 100 for $\beta_2=0.99$.
+
+**The step shrinks by $\sqrt{1/\text{ESS}}$.** Late in training $G\approx0$ and $\hat v\approx\operatorname{Var}$. With batch size $N$, the batch-mean gradient's variance is the per-sample variance divided by $N$, the same $N$ for both forms. By Section 5.1 the per-sample variance ratio is $\approx M_B/M_A=1/\text{ESS}$, so $\sqrt{\hat v_B}/\sqrt{\hat v_A}\approx\sqrt{1/\text{ESS}}$. At the same learning rate, B's step is about $\sqrt{\text{ESS}}$ times A's. This assumes the noise is spread across coordinates in roughly the same proportions for both forms, so the ratio of total second moments also applies to a single coordinate.
+
+</details>
+
 <div class="key" id="r6">
 
 Under Adam, the overall scale of the weight does not matter, but a larger gradient variance raises $\sqrt{\hat v}$ and makes every step shorter, by roughly $\sqrt{1/\text{ESS}}$ times. Occasional large gradients from places where the weight is very large also keep the step size small for a long time afterward.
@@ -370,6 +644,44 @@ Gradient clipping (SenseNova's `clip_grad_norm=1.0`, for example) shrinks overly
 ### 5.4 The curvature is the same for both
 
 One more question: do the two options change the shape of the optimization problem itself? No. The curvature of the loss surface is described by the Hessian (the matrix of second derivatives), and both options have the same average Hessian, $\mathbb E_p[w(\sigma)\,H_\sigma]$. So the shape of the loss surface, the optimum, and which directions are hard to optimize are all the same. If the objective is quadratic, the only difference between the two is gradient noise. The next section's experiment uses this to measure gradient noise on its own.
+
+<details class="derive"><summary>Derivation: the two forms have the same Hessian</summary>
+
+Differentiate twice in $\theta$, again assuming the derivatives can move inside the integral:
+
+$$
+\nabla_\theta^2\mathcal L=\int p\,w\,\nabla_\theta^2\ell_\theta\,d\sigma=\mathbb E_p\big[w\,H_\sigma\big],\qquad H_\sigma=\nabla_\theta^2\ell_\theta(\sigma).
+$$
+
+B optimizes $\mathcal L$ itself. A optimizes $\mathbb E_q[\ell]$; multiplied by $Z$, its Hessian is $Z\int\frac{p\,w}{Z}H_\sigma=\mathbb E_p[w\,H_\sigma]$, exactly the same.
+
+</details>
+
+<details class="derive"><summary>Derivation: why changing the weight equals shrinking the batch</summary>
+
+Take a quadratic objective $\mathcal L(\theta)=\mathcal L^*+\frac12e^\top He$ with $e=\theta-\theta^*$. SGD with batch size $N$:
+
+$$
+e_{k+1}=e_k-\eta\big(He_k+\xi_k\big)=(I-\eta H)\,e_k-\eta\,\xi_k ,
+$$
+
+where $\xi_k$ is the noise in the batch-mean gradient, with mean 0 and covariance $\Sigma/N$. $\Sigma$ is the per-sample gradient covariance at the optimum, and $\operatorname{tr}\Sigma=M$ (at the optimum the mean is 0, so the second moment is the total variance).
+
+**Step 1: the stationary covariance.** Let $P=\mathbb E[e_ke_k^\top]$; at stationarity $P$ does not change with $k$. The noise is independent of the current error, so
+
+$$
+P=(I-\eta H)P(I-\eta H)+\eta^2\frac{\Sigma}{N}
+\quad\Longrightarrow\quad
+HP+PH=\eta\,HPH+\eta\frac{\Sigma}{N}.
+$$
+
+**Step 2: small learning rate.** $\eta HPH$ is smaller than $HP$ by a factor of order $\eta$; dropping it gives $HP+PH\approx\eta\Sigma/N$. Taking traces, and using $\operatorname{tr}(HP)=\operatorname{tr}(PH)$, gives $\operatorname{tr}(HP)\approx\eta\operatorname{tr}(\Sigma)/(2N)$.
+
+**Step 3: the excess.** $\mathbb E[\mathcal L-\mathcal L^*]=\frac12\mathbb E[e^\top He]=\frac12\operatorname{tr}(HP)\approx\dfrac{\eta\,M}{4N}$. It depends on the gradient noise only through $M/N$.
+
+**Step 4: compare.** B with batch $N$ has $M_B/N=M_A/(N\cdot\text{ESS})$, exactly the same as A with batch $N\cdot\text{ESS}$. By the first derivation in Section 5.4 they also share $H$, so the whole training dynamics are the same.
+
+</details>
 
 ## 6. A small experiment with a computable optimum
 
@@ -394,7 +706,7 @@ Each target is implemented four ways, all with the same average gradient:
 - **A**: draw from $p^*$ directly, no weight (change the sampling).
 - **B**: draw from a base distribution, multiply by $p^*/\text{base}$ (change the weight). The base is uniform for the first three rows; the DiffSynth row uses its own original implementation.
 - **C**: draw from Section 5.1's optimal distribution $\tilde q^{\,*}\propto p^*\cdot r$ and multiply by $p^*/\tilde q^{\,*}$. $r(\sigma)$ is measured at the optimum, which real training does not have, so this is a "cheating" theoretical best.
-- **E**: like A, but with the batch shrunk to $64\times\text{ESS}$, to test whether B is just A with a smaller batch.
+- **E**: like A, but with the batch shrunk to $64\times\text{ESS}$, to test whether B is just A with a smaller batch. The reasoning is in the second derivation of Section 5.4.
 
 <div class="setup">
 
