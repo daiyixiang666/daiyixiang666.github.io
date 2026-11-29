@@ -4,9 +4,23 @@ title: "Understanding Optimizers Through Norms"
 description: "From vector and matrix norms to the update rules of SGD, Adam, and Muon."
 ---
 
-“Move in the direction of steepest descent” sounds like a complete instruction. But it leaves something unspecified: how are we measuring the size of a step?
+“Move in the direction of steepest descent” is missing one condition: what measures the size of a step. Measure it differently and the steepest direction changes.
 
-This question is easier to see before looking at any particular optimizer. Start with three vector norms, extend the idea to matrices, and then use those norms to choose a parameter update.
+This article first covers three vector norms and a few matrix norms, then uses them to derive parameter updates: fix a "ruler" for step size, and within what the ruler allows, decrease the loss as much as possible. SGD, Adam and Muon correspond to different rulers.
+
+The main results are in numbered boxes. Proofs are collapsed by default; click to expand.
+
+<div class="note">
+
+**Summary**
+
+1. The same subscript means different things for vectors and matrices. A matrix's induced $L_2$ norm is its largest singular value; its Frobenius norm is the square root of the sum of squared singular values ([Result 1](#r1)).
+2. A first-order Taylor expansion is only trustworthy locally, and the norm is the ruler that limits the step; a good ruler is one under which the loss looks smooth ([Result 2](#r2)).
+3. The ruler sets the direction and the learning rate sets the length, independently of each other ([Result 3](#r3)).
+4. $L_2$ gives the negative gradient, $L_\infty$ its sign, and $L_1$ moves only the largest coordinate; weighted $L_2$ gives $-\eta D^{-1}g$; the spectral norm replaces every singular value of the gradient with 1 ([Results 4–6](#r4)).
+5. SGD, Adam and Muon are "$L_2$ + penalty", "weighted $L_2$ + penalty" and "spectral norm + hard budget" ([Result 7](#r7)).
+
+</div>
 
 ## Background: vector and matrix norms
 
@@ -76,7 +90,7 @@ $$
 =\sup_{\|x\|_p\leq1}\|Ax\|_p.
 $$
 
-This is the largest output size possible under a unit input budget. The input and output use the same type of vector norm, even if their dimensions differ. In the table below, $\|A\|_p$ is shorthand for $\|A\|_{p\to p}$.
+This is the largest output size possible under a unit input budget. The input and output may have different dimensions, but they use the same type of vector norm. In the table below, $\|A\|_p$ is shorthand for $\|A\|_{p\to p}$.
 
 <div class="table-scroll" role="region" aria-label="Matrix norms" tabindex="0">
 
@@ -88,6 +102,22 @@ This is the largest output size possible under a unit input budget. The input an
 | Frobenius: $\|A\|_F$ | $\sqrt{\sum_{i,j}a_{ij}^2}$ | Euclidean length of all entries taken together. |
 
 </div>
+
+<details class="proof"><summary>Derivation: why induced L1 is the largest column sum and induced L∞ the largest row sum</summary>
+
+**Induced $L_1$.** Write $Ax$ as a combination of columns, $Ax=\sum_jx_ja_{:,j}$, where $a_{:,j}$ is column $j$. By the triangle inequality,
+
+$$
+\|Ax\|_1\leq\sum_j\lvert x_j\rvert\,\|a_{:,j}\|_1\leq\Big(\max_j\|a_{:,j}\|_1\Big)\|x\|_1 .
+$$
+
+Equality holds for $x=e_{j^\star}$, where $j^\star$ is the column with the largest absolute sum, so $\|A\|_1=\max_j\sum_i\lvert a_{ij}\rvert$.
+
+**Induced $L_\infty$.** Output $i$ is $(Ax)_i=\sum_ja_{ij}x_j$. When $\|x\|_\infty\leq1$, $\lvert(Ax)_i\rvert\leq\sum_j\lvert a_{ij}\rvert$. Taking $x_j=\operatorname{sign}(a_{i^\star j})$, where $i^\star$ is the row with the largest absolute sum, makes output $i^\star$ equal that row's absolute sum, so $\|A\|_\infty=\max_i\sum_j\lvert a_{ij}\rvert$.
+
+Section 3 shows that induced $L_2$ is the largest singular value.
+
+</details>
 
 The same subscripts mean different things depending on whether the object is a vector or a matrix. In particular,
 
@@ -114,29 +144,38 @@ As a Euclidean unit input moves around the circle, $Ax$ traces an ellipse.
 </figure>
 </div>
 
-The ellipse's semiaxis lengths are the **singular values** of $A$. To see why, write a singular value decomposition $A=U\Sigma V^\top$. The orthogonal factors $U$ and $V$ preserve Euclidean lengths; $\Sigma$ stretches orthogonal directions by the singular values. The largest possible stretch is therefore
+The ellipse's semiaxis lengths are the **singular values** of $A$, $\sigma_1\geq\sigma_2\geq\cdots\geq0$. From the singular value decomposition $A=U\Sigma V^\top$ ($U$, $V$ orthogonal, $\Sigma$ diagonal),
 
 $$
-\|A\|_2=\sigma_1.
+\|A\|_2=\sigma_1,\qquad
+\|A\|_F^2=\operatorname{tr}(A^\top A)=\sum_k\sigma_k^2.
 $$
 
-Frobenius combines all singular values instead:
+<details class="proof"><summary>Derivation</summary>
+
+**Spectral norm.** Orthogonal matrices preserve Euclidean length, so $\|Ax\|_2=\|U\Sigma V^\top x\|_2=\|\Sigma y\|_2$ with $y=V^\top x$ and $\|y\|_2=\|x\|_2$. Then
 
 $$
-\|A\|_F^2
-=\operatorname{tr}(A^\top A)
-=\sum_k\sigma_k^2.
+\|\Sigma y\|_2^2=\sum_k\sigma_k^2y_k^2\leq\sigma_1^2\sum_ky_k^2=\sigma_1^2\|x\|_2^2,
 $$
 
-The trace is the sum of diagonal entries. Here $\operatorname{tr}(A^\top A)$ adds the squared length of every column, which is exactly the sum of squared entries.
+with equality for $y=e_1$, that is $x=v_1$, the first right singular vector.
 
-So spectral norm keeps the **largest** semiaxis; Frobenius takes the square root of the **sum of squared** semiaxis lengths. For a nonzero matrix of rank $r$,
+**Frobenius norm.** $(A^\top A)_{jj}=\sum_ia_{ij}^2$ is the squared length of column $j$, so $\operatorname{tr}(A^\top A)$ is the sum of all squared entries. On the other hand $A^\top A=V\Sigma^2V^\top$, and the trace is invariant under similarity, so $\operatorname{tr}(A^\top A)=\operatorname{tr}(\Sigma^2)=\sum_k\sigma_k^2$.
+
+</details>
+
+So the spectral norm looks only at the **largest** semiaxis, and the Frobenius norm at the **sum of squared** semiaxis lengths. From $\sigma_1^2\leq\sum_k\sigma_k^2\leq r\sigma_1^2$ (with $r$ the rank, the number of nonzero singular values) we get the following.
+
+<div class="key" id="r1">
+
+A matrix's induced $L_2$ norm (the spectral norm) is its largest singular value $\sigma_1$, and its Frobenius norm is $\sqrt{\sum_k\sigma_k^2}$. For a nonzero matrix of rank $r$,
 
 $$
-\|A\|_2\leq\|A\|_F\leq\sqrt r\,\|A\|_2.
+\|A\|_2\leq\|A\|_F\leq\sqrt r\,\|A\|_2 .
 $$
 
-The inequalities follow directly from $\sigma_1^2\leq\sum_k\sigma_k^2\leq r\sigma_1^2$. Here rank means the number of nonzero singular values.
+</div>
 
 #### Compare their unit balls on a matrix slice
 
@@ -166,7 +205,7 @@ A^\top A=\begin{pmatrix}1&2\\2&8\end{pmatrix},
 \lambda_{\max}(A^\top A)=\frac{9+\sqrt{65}}{2}.
 $$
 
-The largest eigenvalue of $A^\top A$ is the square of the largest singular value. This gives a concrete comparison:
+The characteristic polynomial of $A^\top A$ is $\lambda^2-9\lambda+4$ (trace 9, determinant $8-4=4$), and the larger root is the value above. It is the square of the largest singular value. This gives a concrete comparison:
 
 <div class="table-scroll" role="region" aria-label="Numerical matrix comparison" tabindex="0">
 
@@ -213,28 +252,34 @@ $$
 \mathcal L(w+\Delta)\approx\mathcal L(w)+\langle g,\Delta\rangle.
 $$
 
-Minimizing the right-hand side directly says: walk along $-g$ forever. A linear function has no lower bound. The trouble is not the math; it is that the approximation is only trustworthy near $w$. So every update rule has to answer one question: **how far do we trust this linear model?**
+Minimizing the right-hand side directly walks along $-g$ forever, because a linear function has no lower bound. But the approximation is only trustworthy near $w$, so every update rule first has to decide how far to trust this linear model.
+
+#### Two definitions
+
+Given a norm $\|\cdot\|$ (called a "ruler" below), its **dual norm** is
+
+$$
+\|g\|_*:=\max_{\|d\|\leq1}\langle g,d\rangle ,
+$$
+
+the largest inner product $g$ can have with a step of unit size. The definition immediately gives $\langle g,\Delta\rangle\geq-\|g\|_*\|\Delta\|$: a step of size $\|\Delta\|$ under this ruler decreases the first-order term by at most $\|g\|_*\|\Delta\|$.
+
+The gradient is **$L$-Lipschitz** under this ruler if $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$: moving the parameters by $\|a-b\|$ changes the gradient by at most $L$ times that. The larger $L$, the more curved the loss.
 
 #### The penalty stands in for the curvature we ignored
 
-Suppose the gradient is $L$-Lipschitz in some norm $\|\cdot\|$ (the precise definition is in the proof below). Then for every $\Delta$,
+If the gradient is $L$-Lipschitz, then for every $\Delta$,
 
 $$
 \mathcal L(w+\Delta)\leq\mathcal L(w)+\langle g,\Delta\rangle+\frac{L}{2}\|\Delta\|^2.
 $$
 
-The right-hand side is an **upper bound** on the true loss: the linear term buys the decrease, and the quadratic term bounds how wrong the linear approximation can be. Minimizing this bound guarantees that the true loss goes down. The larger $L$, the more curved the loss, and the more cautious the step should be.
+The right-hand side is an **upper bound** on the true loss: the linear term buys the decrease, and the quadratic term bounds how wrong the linear approximation can be. Minimizing this bound guarantees that the true loss goes down.
 
 <details class="proof">
-<summary>Definitions and proof</summary>
+<summary>Proof</summary>
 
-The **dual norm** is
-
-$$
-\|g\|_*:=\max_{\|d\|\leq1}\langle g,d\rangle,
-$$
-
-which immediately gives $\langle g,\Delta\rangle\leq\|g\|_*\|\Delta\|$. An $L$-Lipschitz gradient means $\|\nabla\mathcal L(a)-\nabla\mathcal L(b)\|_*\leq L\|a-b\|$. Then
+By the fundamental theorem of calculus,
 
 $$
 \begin{aligned}
@@ -244,9 +289,15 @@ $$
 \end{aligned}
 $$
 
+The second step uses the dual-norm inequality $\langle h,\Delta\rangle\leq\|h\|_*\|\Delta\|$ and the Lipschitz condition $\|\nabla\mathcal L(w+\tau\Delta)-g\|_*\leq L\tau\|\Delta\|$.
+
 </details>
 
-This gives the norm a concrete job: **a norm is the ruler that measures how far a step goes, and a good ruler is one under which the loss looks smooth**. The same loss can be sharply curved under one ruler and fairly flat under another.
+<div class="key" id="r2">
+
+A norm is the ruler that measures how far a step goes. Under a ruler in which the gradient is $L$-Lipschitz, $\langle g,\Delta\rangle+\frac L2\|\Delta\|^2$ bounds the change in loss. A good ruler is one with a small $L$, under which the loss looks smooth: the same loss can be sharply curved under one ruler and fairly flat under another.
+
+</div>
 
 #### The learning rate is the size of the budget
 
@@ -262,20 +313,26 @@ $$
 \min_{\Delta}\;\Bigl\{\langle g,\Delta\rangle+\frac{1}{2\eta}\|\Delta\|^2\Bigr\}.
 $$
 
-Here $r$ and $\eta$ are the **learning rate**, written two ways. They answer "how far"; the norm answers "which way". The two questions separate cleanly because **the best direction does not depend on the learning rate**. Define the best direction under a unit budget,
+Here $r$ and $\eta$ are two ways of writing the **learning rate**. They decide how far to go; the norm decides which way. Define the best direction under a unit budget,
 
 $$
 d^\star\in\underset{\|d\|\leq1}{\operatorname{argmin}}\;\langle g,d\rangle,
-\qquad\langle g,d^\star\rangle=-\|g\|_*.
+\qquad\langle g,d^\star\rangle=-\|g\|_*,
 $$
 
-Both versions step along $d^\star$:
+where the second equality is the definition of the dual norm.
+
+<div class="key" id="r3">
+
+Both versions step along the same direction $d^\star$:
 
 $$
-\boxed{\Delta^\star_r=r\,d^\star,\qquad\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star.}
+\Delta^\star_r=r\,d^\star,\qquad\Delta^\star_\eta=\eta\,\|g\|_*\,d^\star.
 $$
 
-The hard budget always steps exactly $r$; the penalty steps $\eta\|g\|_*$, so a larger gradient means a longer step.
+The direction is set by the ruler alone and does not depend on the learning rate. The hard budget always steps exactly $r$; the penalty steps $\eta\|g\|_*$, so a larger gradient means a longer step.
+
+</div>
 
 <details class="proof">
 <summary>Proof</summary>
@@ -313,7 +370,15 @@ For the three vector norms from Part 1, the best direction can be written down d
 
 </div>
 
-Here $e_k$ has a one in coordinate $k$ and zeros elsewhere, and $\operatorname{sign}$ acts coordinatewise. Intuitively:
+Here $e_k$ has a one in coordinate $k$ and zeros elsewhere, and $\operatorname{sign}$ acts coordinatewise.
+
+<div class="key" id="r4">
+
+Under the $L_2$ ruler the best direction is the negative gradient; under $L_\infty$ it is the sign of the negative gradient; under $L_1$ it moves only along the coordinate with the largest gradient magnitude.
+
+</div>
+
+Intuitively:
 
 - The $L_2$ unit ball is round, so the best direction is the negative gradient itself.
 - $L_\infty$ lets every coordinate move its full amount independently, so every coordinate moves fully downhill and only the sign of the gradient survives.
@@ -335,7 +400,7 @@ Here $e_k$ has a one in coordinate $k$ and zeros elsewhere, and $\operatorname{s
 </figure>
 </div>
 
-For $g=(3,4)^\top$ the three best directions are $(-0.6,-0.8)$, $(-1,-1)$ and $(0,-1)$, with first-order decreases $5$, $7$ and $4$: exactly the three dual norms. This does not rank the rulers. The three unit balls have different sizes, so "radius one" is not the same budget under each.
+For $g=(3,4)^\top$ the three best directions are $(-0.6,-0.8)$, $(-1,-1)$ and $(0,-1)$, with first-order decreases $5$, $7$ and $4$: exactly the three dual norms. These numbers do not rank the rulers: the three unit balls have different sizes, so "radius one" is not the same budget under each.
 
 #### Coordinate-weighted $L_2$
 
@@ -346,13 +411,19 @@ d^\star=-\frac{D^{-1}g}{\|g\|_{D^{-1}}},\qquad
 \|g\|_*=\|g\|_{D^{-1}}=\sqrt{g^\top D^{-1}g}.
 $$
 
-In the penalty solution the length factor cancels:
+In the penalty solution $\Delta^\star_\eta=\eta\|g\|_*d^\star$, the length factor $\|g\|_{D^{-1}}$ cancels.
+
+<div class="key" id="r5">
+
+The coordinate-weighted $L_2$ ruler $\|\Delta\|_D=\sqrt{\Delta^\top D\Delta}$ with a penalty gives
 
 $$
-\boxed{\Delta^\star_\eta=-\eta\,D^{-1}g.}
+\Delta^\star_\eta=-\eta\,D^{-1}g .
 $$
 
-Each coordinate's gradient is divided by its own cost: expensive coordinates move less, cheap ones move more.
+Each coordinate's gradient is divided by its own cost of movement: expensive coordinates move less, cheap ones move more.
+
+</div>
 
 <details class="proof">
 <summary>Proof</summary>
@@ -396,7 +467,13 @@ Let $G\neq0$ have compact SVD $G=U\Sigma V^\top=\sum_i\sigma_iu_iv_i^\top$ (nonz
 
 </div>
 
-Frobenius shrinks all singular values by the same factor and keeps their relative sizes. The spectral norm **replaces every nonzero singular value with 1** and keeps only the singular directions.
+The **nuclear norm** in the table is the sum of the singular values.
+
+<div class="key" id="r6">
+
+The Frobenius ruler shrinks all singular values of the gradient by the same factor and keeps their relative sizes. The spectral ruler replaces every nonzero singular value with 1 and keeps only the singular directions, giving $-UV^\top$.
+
+</div>
 
 This is the vector picture again, applied to singular values: the Frobenius norm is the $L_2$ norm of the singular values, the spectral norm is their $L_\infty$ norm, and the nuclear norm is their $L_1$ norm. Just as $L_\infty$ takes the sign of each coordinate, the spectral norm takes the "sign" of each singular value.
 
@@ -514,6 +591,12 @@ where $\lambda\geq0$ is decoupled weight decay, $s_{m,n}$ is an implementation-d
 
 </div>
 
-The whole chain is: **the linear model is only locally trustworthy → limit the step with a ruler → the ruler sets the direction and the learning rate sets the length → the optimizer decides what signal the ruler acts on**. The table compares those choices; it does not rank training performance.
+<div class="key" id="r7">
+
+SGD, Adam and Muon are three sets of choices in one framework: SGD is an $L_2$ ruler with a penalty, Adam a weighted $L_2$ ruler built from gradient history with a penalty, and Muon a spectral ruler with a hard budget. They differ in the ruler, the step rule, and the signal the ruler acts on.
+
+</div>
+
+The whole chain is: the linear model is only locally trustworthy → limit the step with a ruler → the ruler sets the direction and the learning rate sets the length → the optimizer decides what signal the ruler acts on. The table compares those choices; it does not rank training performance.
 
 Finally, this is still a local calculation. The upper-bound guarantee holds only when the gradient really is $L$-smooth and $\eta\leq1/L$. A minibatch gradient need not decrease the full-data loss, and momentum need not decrease the current batch's loss. The norm argument explains where a step comes from; how it behaves at finite step sizes still has to be checked by experiment.
