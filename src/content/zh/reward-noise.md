@@ -49,10 +49,12 @@ $a=0$ 时 $R=1$ 的概率是 FP，所以 $\mathbb E[R\mid a=0]=\mathrm{FP}$。$a
 
 </div>
 
+<div class="widget" data-widget="rnaffine">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-affine-mobile.svg" /><img src="/figures/rn-affine.svg" alt="错误答案与正确答案的期望观测奖励。干净奖励从 0 到 1。FP=0.3 把左端抬高到 0.3，FN=0.3 把右端压低到 0.7，两者同时存在时为 0.3 到 0.7。当 FP=FN=0.6 时，直线向下倾斜。" width="1000" height="560" /></picture>
 <figcaption>只要 Δ &gt; 0，噪声就不会改变两个动作的排序，只会压缩它们之间的差距。当 FP + FN &gt; 1 时，差距变号。</figcaption>
 </figure>
+</div>
 
 按 $\Delta$ 的符号分三种情形：
 
@@ -143,6 +145,8 @@ $$
 <figcaption>双动作模型的 Monte Carlo 模拟：在 logit 上做 SGD，学习率 0.08，G = 8，64 次运行，从 p = 0.1 出发。左：组均值基线。中：GRPO。右：向 π<sub>old</sub>·r 的奖励加权回归，这是我最初对 DiffusionNFT 的（错误）建模，见第 5.3 节。</figcaption>
 </figure>
 
+<div class="widget" data-widget="rncurves"></div>
+
 下图右侧子图是 GRPO 在 FP、FN 网格上到达 $p=0.95$ 所需的步数。等高线沿反对角线分布，说明起主要作用的是 FP + FN，也就是 $\Delta$。
 
 <figure>
@@ -195,10 +199,12 @@ $$
 * $\mathrm{FN}=0$ 时，$p\to1$ 意味着 $m\to1$，$s\to0$。奖励推力 $\Delta/s$ 无界增长，最终压过线性增长的 KL 拉力。当 $\beta$ 低于某个临界值时，策略饱和到 $p=1$，和没有 KL 一样。干净奖励也是如此。
 * $\mathrm{FN}>0$ 时，接近收敛处 $s\ge\sqrt{\mathrm{FN}(1-\mathrm{FN})}$，推力有界，KL 在某个 $p^*<1$ 处平衡它。
 
+<div class="widget" data-widget="rnkl">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-kl-mobile.svg" /><img src="/figures/rn-kl.svg" alt="训练稳定时的 P(correct) 随 KL 系数（对数坐标）的变化。对原始奖励，任何具有相同 Delta 的噪声都给出同一条平滑下降的曲线。GRPO 在干净奖励和 FP=0.2 下一直保持在 1，直到 beta 约为 0.6 时才急剧下降。GRPO 在 FN=0.2 下平滑下降。" width="1000" height="590" loading="lazy" /></picture>
 <figcaption>KL 正则化下期望动力学的终点（G → ∞），从 p<sub>ref</sub> = 0.1 出发。在 GRPO 归一化下，FN 让组内标准差远离零，KL 项因此能拉住策略。</figcaption>
 </figure>
+</div>
 
 ### 4.3 有限组大小的修正
 

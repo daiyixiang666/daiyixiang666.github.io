@@ -49,10 +49,12 @@ The noisy reward is an affine function of the true reward, with intercept FP and
 
 </div>
 
+<div class="widget" data-widget="rnaffine">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-affine-mobile.svg" /><img src="/figures/rn-affine.svg" alt="Expected observed reward for wrong and correct answers. Clean reward goes from 0 to 1. FP=0.3 raises the left end to 0.3, FN=0.3 lowers the right end to 0.7, and both together give 0.3 to 0.7. With FP=FN=0.6 the line slopes downward." width="1000" height="560" /></picture>
 <figcaption>Noise does not reorder the two actions while Δ &gt; 0. It only compresses the gap between them. When FP + FN &gt; 1, the gap changes sign.</figcaption>
 </figure>
+</div>
 
 There are three cases, by the sign of $\Delta$:
 
@@ -143,6 +145,8 @@ Noise compresses the reward gap to $\Delta$, and dividing by $s$ stretches part 
 <figcaption>Monte Carlo simulation of the two-action model: SGD on the logit, learning rate 0.08, G = 8, 64 runs, starting from p = 0.1. Left: group-mean baseline. Middle: GRPO. Right: reward-weighted regression toward π<sub>old</sub>·r, which is how I first (wrongly) modelled DiffusionNFT; see Section 5.3.</figcaption>
 </figure>
 
+<div class="widget" data-widget="rncurves"></div>
+
 The right panel below measures how many steps GRPO needs to reach $p=0.95$ over a grid of FP and FN. The contours run along anti-diagonals, so what matters is FP + FN, which is $\Delta$ again.
 
 <figure>
@@ -195,10 +199,12 @@ The $s(p)$ in the reward push $\Delta/s(p)$ breaks the symmetry. Swapping FP and
 * With $\mathrm{FN}=0$, $p\to1$ means $m\to1$ and $s\to0$. The reward push $\Delta/s$ grows without bound and eventually beats the linearly growing KL pull. Below a critical $\beta$, the policy saturates at $p=1$ as if there were no KL. The same happens with clean reward.
 * With $\mathrm{FN}>0$, $s\ge\sqrt{\mathrm{FN}(1-\mathrm{FN})}$ near convergence. The push stays bounded, and KL balances it at some $p^*<1$.
 
+<div class="widget" data-widget="rnkl">
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-kl-mobile.svg" /><img src="/figures/rn-kl.svg" alt="P(correct) where training settles against the KL coefficient on a log scale. Raw reward with any noise of the same Delta gives a smooth decreasing curve. GRPO with clean reward and with FP=0.2 stays at 1 until beta is around 0.6 and then drops sharply. GRPO with FN=0.2 decreases smoothly." width="1000" height="590" loading="lazy" /></picture>
 <figcaption>End point of the expected KL-regularised dynamics (G → ∞), starting from p<sub>ref</sub> = 0.1. Under GRPO normalisation, false negatives keep the group std away from zero, so the KL term can hold the policy.</figcaption>
 </figure>
+</div>
 
 ### 4.3 The finite-group correction
 

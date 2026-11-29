@@ -43,3 +43,6 @@ html:lang(zh) .prose details.derive,html:lang(zh) .prose details.proof{text-alig
 
 
 .prose details.derive .katex-display,.prose details.proof .katex-display{margin:16px 0 20px}
+.w-chart{max-width:600px;cursor:default;touch-action:auto}.w-chart text{font-family:var(--sans)}.w-two{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}.w-two .w-chart{max-width:none}.w-chart-title{font:12.5px/1.5 var(--sans);color:var(--muted);text-align:center;margin-top:6px}.w-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px;font:12.5px/1.6 var(--sans);color:var(--muted);margin-top:10px}.w-key::before{content:'';display:inline-block;width:20px;border-top:3px solid var(--c);vertical-align:middle;margin-right:7px}.w-key-dash::before{border-top-style:dashed}
+@media(max-width:640px){.w-two{grid-template-columns:1fr}}
+@media(max-width:560px){.w-chart text{font-size:21px}.w-chart-sm text{font-size:18px}}

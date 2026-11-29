@@ -5,65 +5,10 @@ type Vec = [number, number];
 type Ruler = 'l2' | 'linf' | 'l1' | 'w';
 type Rule = 'hard' | 'pen';
 
-const SVG = 'http://www.w3.org/2000/svg';
-const zh = () => document.documentElement.lang.startsWith('zh');
-const t = (zhText: string, enText: string) => (zh() ? zhText : enText);
-const f2 = (x: number) => (Math.abs(x) < 0.005 ? '0.00' : x.toFixed(2));
+import { svgEl, htmlEl, segmented, slider, setStats, arrowMarker, t, f2, GRAY, GRID, nextId } from './widget-kit';
+import { mountRnAffine, mountRnCurves, mountRnKl } from './reward-noise-widgets';
 
 const COLORS: Record<Ruler, string> = { l2: '#3852c4', linf: '#138579', l1: '#b17624', w: '#8a4fbf' };
-const GRAY = '#83909e';
-const GRID = '#e3e7ee';
-
-let uid = 0;
-
-function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, parent?: Element) {
-  const node = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-  parent?.appendChild(node);
-  return node;
-}
-
-function htmlEl<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: Element, text?: string) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined) node.textContent = text;
-  parent?.appendChild(node);
-  return node;
-}
-
-function segmented<T extends string>(parent: Element, label: string, options: [T, string][], value: T, onChange: (v: T) => void) {
-  const row = htmlEl('div', 'w-row', parent);
-  htmlEl('span', 'w-label', row, label);
-  const group = htmlEl('div', 'w-seg', row);
-  group.setAttribute('role', 'radiogroup');
-  group.setAttribute('aria-label', label);
-  const buttons = options.map(([v, text]) => {
-    const b = htmlEl('button', '', group, text);
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.addEventListener('click', () => select(v));
-    return [v, b] as const;
-  });
-  function select(v: T) {
-    for (const [bv, b] of buttons) b.setAttribute('aria-checked', String(bv === v));
-    onChange(v);
-  }
-  for (const [bv, b] of buttons) b.setAttribute('aria-checked', String(bv === value));
-  return row;
-}
-
-function slider(parent: Element, label: string, min: number, max: number, step: number, value: number, onInput: (v: number) => void) {
-  const row = htmlEl('label', 'w-row', parent);
-  const name = htmlEl('span', 'w-label', row, label);
-  const input = htmlEl('input', 'w-range', row);
-  Object.assign(input, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
-  const out = htmlEl('output', 'w-value', row, f2(value));
-  input.addEventListener('input', () => {
-    out.textContent = f2(+input.value);
-    onInput(+input.value);
-  });
-  return { row, name, input, out };
-}
 
 /* ---------- Widget 1: steepest-descent step under a chosen ruler ---------- */
 
@@ -102,7 +47,7 @@ function mountSteepest(root: HTMLElement) {
   const S = 100; // svg units per math unit
   const R = 2.2; // visible half-width in math units
   const P = (v: Vec) => [v[0] * S, -v[1] * S]; // math -> svg (y up)
-  const id = `w${++uid}`;
+  const id = nextId();
 
   let g: Vec = [0.9, 1.2];
   let ruler: Ruler = 'l2';
@@ -302,15 +247,6 @@ function mountSingular(root: HTMLElement) {
 
 /* ---------- Shared helpers for the Part 1 widgets ---------- */
 
-function setStats(readout: HTMLElement, rows: [string, string][]) {
-  readout.replaceChildren(...rows.map(([k, v]) => {
-    const div = htmlEl('div', 'w-stat');
-    htmlEl('span', 'w-stat-k', div, k);
-    htmlEl('span', 'w-stat-v', div, v);
-    return div;
-  }));
-}
-
 // A square plane in math units [-R, R]^2 with a unit grid and axes (y points up).
 function makePlane(fig: HTMLElement, R: number, axisLabels: [string, string]) {
   const S = 100;
@@ -358,14 +294,6 @@ function setLine(line: SVGLineElement, a: Vec, b: Vec) {
   line.setAttribute('y1', String(a[1]));
   line.setAttribute('x2', String(b[0]));
   line.setAttribute('y2', String(b[1]));
-}
-
-function arrowMarker(svg: SVGSVGElement, color: string) {
-  const id = `w${++uid}`;
-  const defs = svg.querySelector('defs') ?? svgEl('defs', {}, svg);
-  const m = svgEl('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
-  svgEl('path', { d: 'M0,0 L10,5 L0,10 z', fill: color }, m);
-  return `url(#${id})`;
 }
 
 /* ---------- Widget: where a point sits relative to several unit balls ---------- */
@@ -531,6 +459,9 @@ const registry: Record<string, (root: HTMLElement) => void> = {
   matrixslice: mountMatrixSlice,
   steepest: mountSteepest,
   singular: mountSingular,
+  rnaffine: mountRnAffine,
+  rncurves: mountRnCurves,
+  rnkl: mountRnKl,
 };
 
 export function mountWidgets() {
