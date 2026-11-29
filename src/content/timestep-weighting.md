@@ -268,13 +268,20 @@ So $\operatorname{Var}(F_\text{target})=c_\text{out}^2/c_\text{out}^2=1$, indepe
 
 </details>
 
-But this only makes the losses equal when training starts. EDM2 (Karras et al., 2024) found that after a while some noise levels' losses fall faster than others, and they are uneven again. Its fix is to divide each noise level's loss by its own current size automatically. Concretely, it learns one more number $u(\sigma)$ for each $\sigma$ and changes the loss to
+But this only makes the losses equal when training starts. EDM2 (Karras et al., 2024) found that after a while some noise levels' losses fall faster than others, and they are uneven again. Its fix is to divide each noise level's loss by its own current size automatically. Concretely, it learns one more function of the noise level, $u(\sigma)$. Since $\sigma$ is continuous, there is no way to store a separate number for each value, so EDM2 represents $u$ with a tiny network: $\ln\sigma/4$ goes through 128-dimensional Fourier features and then one linear layer that outputs a single number. This tiny network trains together with the main network, with the same optimizer and the same loss, which becomes
 
 $$
 \frac{\lambda(\sigma)\,\ell}{e^{u(\sigma)}}+u(\sigma).
 $$
 
-The $+u$ at the end keeps $u$ from growing without bound and squashing the loss to 0. In this expression the optimal $u$ satisfies $e^{u}=$ that noise level's current average loss (derivation below), so the first term stays around 1: a noise level with a large loss is divided by a large number, and one with a small loss by a small number.
+In EDM2's code it is these two lines:
+
+```python
+logvar = self.logvar_linear(self.logvar_fourier(c_noise))   # c_noise = ln(σ)/4; logvar is u(σ)
+loss = (weight / logvar.exp()) * ((denoised - images) ** 2) + logvar
+```
+
+Why does a $u$ trained this way end up equal to the average loss? Fix one $\sigma$. The derivative of the loss with respect to $u$ is $1-\lambda\ell/e^{u}$. If this noise level's loss is on average larger than $e^u$, the derivative is negative on average and gradient descent pushes $u$ up; if smaller, it pulls $u$ down. It stops exactly where $e^{u}=$ this noise level's current average weighted loss (derivation below). The $+u$ is essential: without it, $u$ would grow without bound and squash the loss to 0. The result is that the first term stays around 1: a noise level with a large loss is divided by a large number, and one with a small loss by a small number. After training $u$ is discarded; generation uses only the main network.
 
 EDM2 also changed Adam's $\beta_2$ from 0.999 to 0.99. The larger $\beta_2$, the longer Adam remembers past gradient sizes (about 1000 steps for 0.999, about 100 for 0.99). Lowering it lets Adam keep up with changes in gradient size faster. Section 5.3 comes back to this.
 
