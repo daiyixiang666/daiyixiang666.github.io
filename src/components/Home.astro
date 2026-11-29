@@ -1,8 +1,14 @@
 ---
 import '../styles/article.css';
-import { ui, homeHref, postHref, postsIn } from '../i18n';
+import { ui, homeHref, postHref, posts, postModule } from '../i18n';
 const t = ui.en;
-const entries = postsIn('en');
+// Posts without an English version yet link to their Chinese page.
+const entries = posts.flatMap((p) => {
+  const en = postModule('en', p.file);
+  if (en) return [{ ...p, mod: en, lang: 'en' as const }];
+  const zh = postModule('zh', p.file);
+  return zh ? [{ ...p, mod: zh, lang: 'zh' as const }] : [];
+});
 ---
 <!doctype html>
 <html lang={t.htmlLang}>
@@ -19,9 +25,9 @@ const entries = postsIn('en');
     </header>
     <main class="home-main">
       <p class="home-intro">{t.intro}</p>
-      {entries.map(({ slug, mod }) => (
-        <article class="home-entry">
-          <a href={postHref('en', slug)}>{mod.frontmatter.title}</a>
+      {entries.map(({ slug, mod, lang }) => (
+        <article class="home-entry" lang={lang === 'zh' ? 'zh-CN' : undefined}>
+          <a href={postHref(lang, slug)}>{mod.frontmatter.title}</a>
           <p>{mod.frontmatter.description}</p>
         </article>
       ))}
