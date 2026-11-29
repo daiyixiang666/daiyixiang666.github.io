@@ -147,7 +147,7 @@ $$
 
 也就是说，网络输出的是同一个东西，在 $x$ 上算 MSE，就等于在 $v$ 上算 MSE 再乘 $\sigma^2$。换一个量算误差，就相当于加了一个随 $\sigma$ 变化的权重。下面三个例子都来自真实代码。
 
-**网络预测 x，在 v 上算 loss。** JiT（Li & He, 2025）让网络直接输出干净图 $\hat x$，再换算成 $\hat v=(\hat x-x_\sigma)/\sigma$，和真实的 $v$ 比：
+**网络预测 x，在 v 上算 loss。** JiT（Li & He, 2025）让网络直接输出干净图 $\hat x$，再换算成 $\hat v=(x_\sigma-\hat x)/\sigma$（JiT 代码里 $v$ 的方向相反，是 $x-\epsilon$，所以写成 `x_pred - z`），和真实的 $v$ 比：
 
 ```python
 x_pred = self.net(z, t.flatten(), labels_dropped)
@@ -696,7 +696,7 @@ $$
 
 **第 3 步：excess。** $\mathbb E[\mathcal L-\mathcal L^*]=\frac12\mathbb E[e^\top He]=\frac12\operatorname{tr}(HP)\approx\dfrac{\eta\,M}{4N}$。它只通过 $M/N$ 依赖梯度噪声。
 
-**第 4 步：比较。** B 用 batch $N$：$M_B/N=M_A/(N\cdot\text{ESS})$，和 A 用 batch $N\cdot\text{ESS}$ 完全一样。由 5.4 节第一个推导，两者的 $H$ 也相同，所以整个训练动态相同。
+**第 4 步：比较。** B 用 batch $N$：$M_B/N=M_A/(N\cdot\text{ESS})$，和 A 用 batch $N\cdot\text{ESS}$ 完全一样。由 5.4 节第一个推导，两者的 $H$ 也相同，所以稳态的 excess 相同。若进一步两者的噪声协方差只差一个倍数（$\Sigma_B\approx\Sigma_A/\text{ESS}$，而不只是迹成比例），整个训练动态也相同。
 
 </details>
 
@@ -721,13 +721,13 @@ $$
 每个目标分布用四种方式实现，它们的平均梯度都一样：
 
 - **A**：直接按 $p^*$ 抽，不加权（改采样）。
-- **B**：按一个基础分布抽，乘 $p^*/\text{基础分布}$（改权重）。前三行的基础分布是均匀分布；DiffSynth 那一行就用它原本的实现。
+- **B**：按一个基础分布抽，乘 $p^*/\text{基础分布}$（改权重）。三个 logit-normal 目标（第 1、3、4 行）的基础分布是均匀分布；DiffSynth 那一行就用它原本的实现。
 - **C**：按 5.1 节的最优分布 $\tilde q^{\,*}\propto p^*\cdot r$ 抽，再乘 $p^*/\tilde q^{\,*}$。$r(\sigma)$ 是在最优解处测的，实际训练时拿不到，所以这是一个"作弊"的理论上限。
 - **E**：和 A 一样，但 batch 缩小到 $64\times\text{ESS}$，用来检验"B 是不是就等于 batch 变小的 A"。理论依据见 5.4 节的第二个推导。
 
 <div class="setup">
 
-batch 64，20000 步；SGD 和 Adam 各试 5 个学习率，每种方式取它自己最好的学习率；3 个随机种子。指标是最后 10% 步数上 excess $J(\theta)-J^*$ 的平均，种子之间取几何平均。代码和全部结果在 `experiments/timestep_weighting/` 里。
+batch 64，20000 步；SGD 和 Adam 各试 5 个学习率，每种方式取它自己最好的学习率（SenseNova 那组 SGD 下，B 和 E 的最优学习率落在网格最小值 0.01 上，真正的最优可能更小）；3 个随机种子。指标是最后 10% 步数上 excess $J(\theta)-J^*$ 的平均，种子之间取几何平均。代码和全部结果在 `experiments/timestep_weighting/` 里。
 
 </div>
 

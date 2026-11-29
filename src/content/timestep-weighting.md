@@ -147,7 +147,7 @@ $$
 
 So with the network outputting the same thing, computing the MSE on $x$ is the same as computing it on $v$ and multiplying by $\sigma^2$. Measuring the error on a different quantity adds a weight that depends on $\sigma$. All three examples below come from real code.
 
-**The network predicts x, the loss is on v.** JiT (Li & He, 2025) has the network output the clean image $\hat x$ directly, converts it to $\hat v=(\hat x-x_\sigma)/\sigma$, and compares with the true $v$:
+**The network predicts x, the loss is on v.** JiT (Li & He, 2025) has the network output the clean image $\hat x$ directly, converts it to $\hat v=(x_\sigma-\hat x)/\sigma$ (JiT's code uses the opposite direction, $v=x-\epsilon$, hence `x_pred - z`), and compares with the true $v$:
 
 ```python
 x_pred = self.net(z, t.flatten(), labels_dropped)
@@ -696,7 +696,7 @@ $$
 
 **Step 3: the excess.** $\mathbb E[\mathcal L-\mathcal L^*]=\frac12\mathbb E[e^\top He]=\frac12\operatorname{tr}(HP)\approx\dfrac{\eta\,M}{4N}$. It depends on the gradient noise only through $M/N$.
 
-**Step 4: compare.** B with batch $N$ has $M_B/N=M_A/(N\cdot\text{ESS})$, exactly the same as A with batch $N\cdot\text{ESS}$. By the first derivation in Section 5.4 they also share $H$, so the whole training dynamics are the same.
+**Step 4: compare.** B with batch $N$ has $M_B/N=M_A/(N\cdot\text{ESS})$, exactly the same as A with batch $N\cdot\text{ESS}$. By the first derivation in Section 5.4 they also share $H$, so the stationary excess is the same. If in addition the noise covariances differ only by a factor ($\Sigma_B\approx\Sigma_A/\text{ESS}$, not just in trace), the whole training dynamics are the same.
 
 </details>
 
@@ -721,13 +721,13 @@ I picked four target distributions $p^*$, each matching a real model's configura
 Each target is implemented four ways, all with the same average gradient:
 
 - **A**: draw from $p^*$ directly, no weight (change the sampling).
-- **B**: draw from a base distribution, multiply by $p^*/\text{base}$ (change the weight). The base is uniform for the first three rows; the DiffSynth row uses its own original implementation.
+- **B**: draw from a base distribution, multiply by $p^*/\text{base}$ (change the weight). The base is uniform for the three logit-normal targets (rows 1, 3 and 4); the DiffSynth row uses its own original implementation.
 - **C**: draw from Section 5.1's optimal distribution $\tilde q^{\,*}\propto p^*\cdot r$ and multiply by $p^*/\tilde q^{\,*}$. $r(\sigma)$ is measured at the optimum, which real training does not have, so this is a "cheating" theoretical best.
 - **E**: like A, but with the batch shrunk to $64\times\text{ESS}$, to test whether B is just A with a smaller batch. The reasoning is in the second derivation of Section 5.4.
 
 <div class="setup">
 
-Batch 64, 20,000 steps. SGD and Adam each try 5 learning rates, and each option uses its own best learning rate. 3 random seeds. The metric is the mean excess $J(\theta)-J^*$ over the last 10% of steps, geometric mean across seeds. Code and full results are in `experiments/timestep_weighting/`.
+Batch 64, 20,000 steps. SGD and Adam each try 5 learning rates, and each option uses its own best learning rate (for SenseNova under SGD, B and E pick the smallest learning rate in the grid, 0.01, so their true optimum may be lower). 3 random seeds. The metric is the mean excess $J(\theta)-J^*$ over the last 10% of steps, geometric mean across seeds. Code and full results are in `experiments/timestep_weighting/`.
 
 </div>
 

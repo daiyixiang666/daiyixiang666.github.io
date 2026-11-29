@@ -265,7 +265,7 @@ CFG does not lengthen the conditional score. It moves along the line from $s_u$ 
 
 <figure class="cw-fig">
 <div class="cw" data-widget="field" data-mode="geometry" data-t="0.35">This interactive figure needs JavaScript.</div>
-<figcaption>A two-dimensional mixture of three classes; the blue class has two sub-modes. Drag the white dot to see the three arrows at that point; the shading is p_t(c|x). All arrows are scaled by the same t-dependent factor. At the border between classes s_c and s_u differ most, and a slightly larger w already points the CFG arrow away from all the data.</figcaption>
+<figcaption>A two-dimensional mixture of three classes; the blue class has two sub-modes. Drag the white dot to see the three arrows at that point; the shading is p_t(c|x). All arrows are scaled by the same t-dependent factor. Moving from inside the target class toward the other classes, s_c and s_u differ more and more: the difference is ∇log p_t(c|x), longest where p_t(c|x) is near 0, not at the border. Near the border, a slightly larger w already points the CFG arrow away from all the data.</figcaption>
 </figure>
 
 ## 3. CFG does not sample the distribution it claims to
@@ -330,7 +330,9 @@ $$
 
 For $w>1$, $y\mapsto y^w$ is strictly convex on $[0,1]$. Jensen's inequality gives $R_t\ge1$, with equality if and only if $Y$ is almost surely constant under the posterior. When the posterior sits inside one class, $Y$ barely varies and $R_t\approx1$; when it straddles a class boundary, $Y$ varies between 0 and 1 and $R_t>1$. Because $R_t$ varies with $x_t$, $q_t$ and $\tilde p_t$ differ by more than a constant, and their scores differ by $\nabla\log R_t\neq0$.
 
-**Step 5: why the endpoint is wrong.** Driving the probability-flow ODE with the scores of a family $r_t$ yields $r_t$ at every $t$ only if the family satisfies the Fokker–Planck equation of the forward noising process, that is, only if $r_t$ is exactly the noised marginal of $r_0$. For the CFG family, the posterior at $t=0$ is a point mass, $R_0=1$, so $\tilde p_0=q_0$; but the noised marginal of $q_0$ is $q_t$, not $\tilde p_t$. $\{\tilde p_t\}$ fails the condition, and integrating along its scores does not in general end at $q_0$. The difference between the two panels of the particle figure below is exactly this.
+**Step 5: why the endpoint is wrong.** Driving the probability-flow ODE with the scores of a family $r_t$ yields $r_t$ at every $t$ only if the family satisfies the Fokker–Planck equation of the forward noising process, that is, only if $r_t$ is exactly the noised marginal of $r_0$. For the CFG family, the posterior at $t=0$ is a point mass, $R_0=1$, so $\tilde p_0=q_0$; but the noised marginal of $q_0$ is $q_t$, not $\tilde p_t$. $\{\tilde p_t\}$ fails the condition, and integrating along its scores does not in general end at $q_0$.
+
+Where the condition comes from: under the probability-flow ODE $dx/dt=f-\tfrac12g^2\nabla\log r_t$, the particle density $\rho_t$ obeys the continuity equation $\partial_t\rho=-\nabla\cdot\big(\rho\,(f-\tfrac12g^2\nabla\log r_t)\big)$. Setting $\rho=r_t$ and using $r_t\nabla\log r_t=\nabla r_t$, the right side becomes $-\nabla\cdot(f\,r_t)+\tfrac12g^2\nabla^2 r_t$, which is the right side of the forward Fokker–Planck equation. So $\rho_t=r_t$ for all $t$ if and only if $r_t$ satisfies the forward Fokker–Planck equation, that is, $r_t$ is the noised marginal of $r_0$. The difference between the two panels of the particle figure below is exactly this.
 
 </details>
 
@@ -432,7 +434,7 @@ $-\|x\|^2/2s_t^2$ is the same for every $k$ and cancels on normalization; the la
 </details>
 
 
-This matches the observation of Kynkäänniemi et al. (2024) that guidance at high noise mostly compresses diversity. Real models have a second problem: $s_c-s_u$ is the difference of two network outputs, whose estimation errors do not cancel and are amplified together by $w$. The third theorem of Chidambaram et al. in the previous subsection is about exactly this.
+This matches the observation of Kynkäänniemi et al. (2024) that guidance at high noise mostly compresses diversity. Real models have a second problem: $s_c-s_u$ is the difference of two network outputs, whose estimation errors cancel in the difference only if they are fully correlated, and are otherwise amplified by $w$. The third theorem of Chidambaram et al. in the previous subsection is about exactly this.
 
 <details class="derive"><summary>Derivation: why estimation errors get amplified</summary>
 
@@ -565,9 +567,9 @@ $$
 
 On EDM2-S the FID-optimal interval is $\sigma\in(0.28,\,2.90]$ with $w=2.1$; on SD-XL they use $(0.28,\,5.42]$ with $w=16$.
 
-The toy model shows something worth noting: the near sub-mode is lost during $t\approx0.3\sim0.6$. Turning off only the high-noise range ($[0.2,0.8]$) brings the escapes down but does not recover diversity; restricting guidance to $[0,0.3]$ gets both. Where the interval should be depends on the noise scale at which the data "makes its decisions"; there is no universal value.
+The toy model shows something worth noting: guidance on any stretch with $t>0.3$ is enough to lose the near sub-mode (guidance only on $[0.3,0.6]$ gives a far : near split of 92 : 8, only on $[0.6,1]$ gives 97 : 3). Turning off only the high-noise range ($[0.2,0.8]$) brings the escapes down but does not recover diversity; restricting guidance to $[0,0.3]$ gets both. Where the interval should be depends on the noise scale at which the data "makes its decisions"; there is no universal value.
 
-BAGEL's text-to-image default is `cfg_interval=[0.4, 1.0]`, and in BAGEL $t=1$ is pure noise, so this interval turns guidance on in the **high-noise range** and off for the last $t\le0.4$, the opposite of Kynkäänniemi's advice. With the default 50 steps and timestep shift 3, guidance is on for 41 of 49 steps. The default interval for editing is $[0,1]$, that is, always on.
+BAGEL's text-to-image default is `cfg_interval=[0.4, 1.0]`, and in BAGEL $t=1$ is pure noise, so this interval turns guidance on in the **high-noise range** and off for the last $t\le0.4$. At the high-noise end this is the opposite of Kynkäänniemi's advice; switching it off at low noise does agree with them. With the default 50 steps and timestep shift 3, guidance is on for 41 of 49 steps. The default interval for editing is $[0,1]$, that is, always on.
 
 <details class="derive"><summary>Derivation: why 41 of the 49 steps have guidance on</summary>
 
