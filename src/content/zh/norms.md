@@ -816,7 +816,7 @@ $$
 (1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}=(1-\beta_1)\sum_{j=0}^{t-1}\beta_1^{\,j}=(1-\beta_1)\cdot\frac{1-\beta_1^t}{1-\beta_1}=1-\beta_1^t .
 $$
 
-所以即使每一步的梯度都等于同一个 $g$，也只有 $m_t=(1-\beta_1^t)\,g$，比 $g$ 小；$t$ 越小差得越多（$t=1$ 时只有 $(1-\beta_1)g$）。除以 $1-\beta_1^t$ 正好把权重之和恢复为 1，这就是 $\widehat m_t$。$v_t$ 完全同理，权重之和为 $1-\beta_2^t$。
+所以即使每一步的梯度都等于同一个 $g$，也只有 $m_t=(1-\beta_1^t)\,g$，比 $g$ 小；$t$ 越小差得越多（$t=1$ 时只有 $(1-\beta_1)g$）。除以 $1-\beta_1^t$ 正好把权重之和恢复为 1，这就是 $\widehat m_t$。$v_t$ 的递推形式相同，只是把 $\beta_1$ 换成 $\beta_2$、$g_k$ 换成 $g_k^{\odot2}$：$v_t=(1-\beta_2)\sum_{k=1}^t\beta_2^{\,t-k}g_k^{\odot2}$，权重之和为 $1-\beta_2^t$，所以除以 $1-\beta_2^t$ 得到 $\widehat v_t$。
 
 **第一步。** $t=1$ 时，$m_1=(1-\beta_1)g_1$，$\widehat m_1=m_1/(1-\beta_1)=g_1$；$v_1=(1-\beta_2)g_1^{\odot2}$，$\widehat v_1=g_1^{\odot2}$，所以 $\sqrt{\widehat v_{1,i}}=\lvert g_{1,i}\rvert$。代入更新式，
 

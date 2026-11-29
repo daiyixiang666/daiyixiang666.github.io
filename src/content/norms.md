@@ -816,7 +816,7 @@ $$
 (1-\beta_1)\sum_{k=1}^t\beta_1^{\,t-k}=(1-\beta_1)\sum_{j=0}^{t-1}\beta_1^{\,j}=(1-\beta_1)\cdot\frac{1-\beta_1^t}{1-\beta_1}=1-\beta_1^t .
 $$
 
-So even if every gradient equals the same $g$, $m_t=(1-\beta_1^t)\,g$, which is smaller than $g$, most of all for small $t$ (at $t=1$ it is only $(1-\beta_1)g$). Dividing by $1-\beta_1^t$ restores the weights to sum to 1; that is $\widehat m_t$. The same argument applies to $v_t$, whose weights sum to $1-\beta_2^t$.
+So even if every gradient equals the same $g$, $m_t=(1-\beta_1^t)\,g$, which is smaller than $g$, most of all for small $t$ (at $t=1$ it is only $(1-\beta_1)g$). Dividing by $1-\beta_1^t$ restores the weights to sum to 1; that is $\widehat m_t$. $v_t$ has the same recursion with $\beta_2$ in place of $\beta_1$ and $g_k^{\odot2}$ in place of $g_k$: $v_t=(1-\beta_2)\sum_{k=1}^t\beta_2^{\,t-k}g_k^{\odot2}$, whose weights sum to $1-\beta_2^t$, so dividing by $1-\beta_2^t$ gives $\widehat v_t$.
 
 **First step.** At $t=1$, $m_1=(1-\beta_1)g_1$ and $\widehat m_1=m_1/(1-\beta_1)=g_1$; $v_1=(1-\beta_2)g_1^{\odot2}$ and $\widehat v_1=g_1^{\odot2}$, so $\sqrt{\widehat v_{1,i}}=\lvert g_{1,i}\rvert$. Substituting into the update,
 

@@ -725,7 +725,7 @@ $$
 
 **Step 4, compare with CFG.** CFG's ratio $p(x\mid c)/p(x)$ becomes $p(c\mid x)/p(c)$ by Bayes, so it amplifies the match to $c$. Autoguidance's ratio $p_1(x\mid c)/p_0(x\mid c)$ has the same condition on top and bottom, and no $p(c\mid x)$ comes out of it; it acts only where the two models disagree, that is, where the bad model errs.
 
-**Step 5, negative prompts.** Likewise, $s_{c_{\mathrm{neg}}}+w(s_c-s_{c_{\mathrm{neg}}})$ corresponds to $p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}$. Expanding both conditionals with Bayes, the exponent of $p(x)$ is $w-(w-1)=1$:
+**Step 5, negative prompts.** Expand the combination: $s_{c_{\mathrm{neg}}}+w(s_c-s_{c_{\mathrm{neg}}})=w\,s_c+(1-w)\,s_{c_{\mathrm{neg}}}=w\nabla\log p(x\mid c)-(w-1)\nabla\log p(x\mid c_{\mathrm{neg}})=\nabla\log\big[p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}\big]$, so it corresponds to $p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}$. Expanding both conditionals with Bayes, the exponent of $p(x)$ is $w-(w-1)=1$:
 
 $$
 \frac{p(x\mid c)^{w}}{p(x\mid c_{\mathrm{neg}})^{w-1}}\;\propto\;p(x)\,\frac{p(c\mid x)^{w}}{p(c_{\mathrm{neg}}\mid x)^{w-1}},

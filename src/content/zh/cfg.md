@@ -725,7 +725,7 @@ $$
 
 **第 4 步，和 CFG 对比。** CFG 的比值 $p(x\mid c)/p(x)$ 可以用 Bayes 化成 $p(c\mid x)/p(c)$，放大的是对 $c$ 的匹配度。autoguidance 的比值 $p_1(x\mid c)/p_0(x\mid c)$ 分子分母条件相同，化不出 $p(c\mid x)$；它只在两个模型意见不同的地方起作用，也就是差模型出错的地方。
 
-**第 5 步，negative prompt。** 同理，$s_{c_{\mathrm{neg}}}+w(s_c-s_{c_{\mathrm{neg}}})$ 对应 $p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}$。两个条件密度都用 Bayes 写开，$p(x)$ 的指数是 $w-(w-1)=1$：
+**第 5 步，negative prompt。** 把组合展开：$s_{c_{\mathrm{neg}}}+w(s_c-s_{c_{\mathrm{neg}}})=w\,s_c+(1-w)\,s_{c_{\mathrm{neg}}}=w\nabla\log p(x\mid c)-(w-1)\nabla\log p(x\mid c_{\mathrm{neg}})=\nabla\log\big[p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}\big]$，所以它对应 $p(x\mid c)^w/p(x\mid c_{\mathrm{neg}})^{w-1}$。两个条件密度都用 Bayes 写开，$p(x)$ 的指数是 $w-(w-1)=1$：
 
 $$
 \frac{p(x\mid c)^{w}}{p(x\mid c_{\mathrm{neg}})^{w-1}}\;\propto\;p(x)\,\frac{p(c\mid x)^{w}}{p(c_{\mathrm{neg}}\mid x)^{w-1}},
