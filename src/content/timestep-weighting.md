@@ -215,22 +215,31 @@ Section 1 says weights and sampling are interchangeable, so why have weights at 
 
 Why change the gradient size? All noise levels share one network. If one noise level's loss is naturally 100 times larger than the others, its gradient is much larger too, training is dominated by it, and the other noise levels barely learn. Weights can bring these losses to the same scale.
 
-EDM (Karras et al., 2022) was the first to spell this out. Note that EDM's $\sigma$ is the standard deviation of the noise and is not limited to $[0,1]$. It writes the denoiser as $D=c_\text{skip}(\sigma)\,x+c_\text{out}(\sigma)\,F_\theta$, where $F_\theta$ is the network's own output, $c_\text{skip}$ and $c_\text{out}$ are two factors that depend on $\sigma$, and $\sigma_\text{data}$ is the standard deviation of the data. The loss weight is
+EDM (Karras et al., 2022) was the first to spell this out. First, the problem. EDM measures the noise level by the noise standard deviation $\sigma$, which ranges from about 0.002 to 80 and is not limited to $[0,1]$; the network's input is $y=x+\sigma\epsilon$. If the network output the clean image directly and the MSE were computed on the clean image, then at small $\sigma$ the input is almost the answer and the error is near 0, while at large $\sigma$ the input is almost all noise and the error is as large as the whole image. The losses at different noise levels would differ by orders of magnitude.
+
+EDM fixes this in two steps.
+
+**Step one: the network only outputs a correction.** The denoised result is written as
 
 $$
-\lambda(\sigma)=\frac{\sigma^2+\sigma_\text{data}^2}{(\sigma\,\sigma_\text{data})^2}=\frac{1}{c_\text{out}(\sigma)^2}.
+D(y)=c_\text{skip}(\sigma)\,y+c_\text{out}(\sigma)\,F_\theta(y),\qquad
+c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\quad
+c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}},
 $$
 
-So $\lambda\cdot c_\text{out}^2=1$: measured on the network's own output $F_\theta$, every noise level has weight 1. The paper's reason is that this makes the loss about the same size at every noise level when training starts. This is often called preconditioning, meaning the scale of the problem is evened out before optimizing.
+where $F_\theta$ is the network's own output and $\sigma_\text{data}$ is the standard deviation of the data. $c_\text{skip}\,y$ is the part copied straight from the input; the network only supplies the remaining correction, scaled by $c_\text{out}$ to the right size. At small $\sigma$, $c_\text{skip}\approx1$: the result mostly copies the input, and the network fixes a small residual. At large $\sigma$, $c_\text{skip}\approx0$ and $c_\text{out}\approx\sigma_\text{data}$: the network has to draw essentially the whole image. The two coefficients are chosen so that the target the network fits has variance 1 at every noise level (derivation below).
+
+**Step two: the loss weight is $\lambda=1/c_\text{out}^2$.** The network's part of $D$ is multiplied by $c_\text{out}$, so the error on the clean image is $c_\text{out}$ times the error on the network's output, and $c_\text{out}^2$ times after squaring. Multiplying by
+
+$$
+\lambda(\sigma)=\frac{1}{c_\text{out}(\sigma)^2}=\frac{\sigma^2+\sigma_\text{data}^2}{(\sigma\,\sigma_\text{data})^2}
+$$
+
+cancels that exactly, leaving an unweighted MSE on the network's output. Step one already made that MSE's target the same size at every noise level, so when training starts the loss is about the same size at every noise level.
+
+This approach, evening out the scale of the problem before optimizing it, is often called preconditioning.
 
 <details class="derive"><summary>Derivation: why λ = 1/c_out² means weight 1 on the network output</summary>
-
-EDM's coefficients are
-
-$$
-c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\qquad
-c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}} .
-$$
 
 **Step 1: rewrite the loss in terms of $F_\theta$.** The network input is $y=x+\sigma\epsilon$ and the output is $D=c_\text{skip}\,y+c_\text{out}F_\theta$. So
 
@@ -259,7 +268,15 @@ So $\operatorname{Var}(F_\text{target})=c_\text{out}^2/c_\text{out}^2=1$, indepe
 
 </details>
 
-EDM2 (Karras et al., 2024) found that this balance only holds at the start. After training for a while, the losses at different noise levels grow and shrink on their own and are uneven again. Its fix is to learn one more number $u(\sigma)$ for each $\sigma$ and change the loss to $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$. At the optimum, $e^{u}$ equals that noise level's current average loss, so each noise level's loss is divided by its own size and stays around 1. EDM2 also changed Adam's $\beta_2$ from 0.999 to 0.99. $\beta_2$ sets how long Adam remembers the gradient size, and lowering it lets Adam keep up with changes in gradient size faster. Section 5 comes back to this.
+But this only makes the losses equal when training starts. EDM2 (Karras et al., 2024) found that after a while some noise levels' losses fall faster than others, and they are uneven again. Its fix is to divide each noise level's loss by its own current size automatically. Concretely, it learns one more number $u(\sigma)$ for each $\sigma$ and changes the loss to
+
+$$
+\frac{\lambda(\sigma)\,\ell}{e^{u(\sigma)}}+u(\sigma).
+$$
+
+The $+u$ at the end keeps $u$ from growing without bound and squashing the loss to 0. In this expression the optimal $u$ satisfies $e^{u}=$ that noise level's current average loss (derivation below), so the first term stays around 1: a noise level with a large loss is divided by a large number, and one with a small loss by a small number.
+
+EDM2 also changed Adam's $\beta_2$ from 0.999 to 0.99. The larger $\beta_2$, the longer Adam remembers past gradient sizes (about 1000 steps for 0.999, about 100 for 0.99). Lowering it lets Adam keep up with changes in gradient size faster. Section 5.3 comes back to this.
 
 <details class="derive"><summary>Derivation: why e^u ends up equal to the average loss</summary>
 

@@ -215,22 +215,31 @@ $$
 
 为什么要改梯度的大小？所有噪声水平共用同一个网络。如果某个噪声水平的 loss 天然比别的大 100 倍，它的梯度也会大很多，训练就会被它主导，其他噪声水平几乎学不到东西。权重可以把这些 loss 拉到同一个量级。
 
-EDM（Karras et al., 2022）最早把这件事讲清楚。注意 EDM 里的 $\sigma$ 是噪声的标准差，取值不限于 $[0,1]$。它把去噪器写成 $D=c_\text{skip}(\sigma)\,x+c_\text{out}(\sigma)\,F_\theta$，其中 $F_\theta$ 是网络本身的输出，$c_\text{skip}$ 和 $c_\text{out}$ 是两个随 $\sigma$ 变化的系数，$\sigma_\text{data}$ 是数据的标准差。loss 权重取
+EDM（Karras et al., 2022）最早把这件事讲清楚。先看问题出在哪。EDM 用噪声的标准差 $\sigma$ 表示噪声水平，取值大约从 0.002 到 80，不限于 $[0,1]$；网络的输入是 $y=x+\sigma\epsilon$。如果直接让网络输出干净图、在干净图上算 MSE，那么 $\sigma$ 很小时输入几乎就是答案，误差接近 0；$\sigma$ 很大时输入几乎全是噪声，误差和整张图一样大。不同噪声水平的 loss 会差好几个数量级。
+
+EDM 分两步解决这个问题。
+
+**第一步：网络只输出"修正量"。** 去噪结果写成
 
 $$
-\lambda(\sigma)=\frac{\sigma^2+\sigma_\text{data}^2}{(\sigma\,\sigma_\text{data})^2}=\frac{1}{c_\text{out}(\sigma)^2}.
+D(y)=c_\text{skip}(\sigma)\,y+c_\text{out}(\sigma)\,F_\theta(y),\qquad
+c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\quad
+c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}},
 $$
 
-这样 $\lambda\cdot c_\text{out}^2=1$，换算到网络本身的输出 $F_\theta$ 上，每个噪声水平的权重都是 1。论文的说法是，这能让训练刚开始时各噪声水平的 loss 大小差不多。这种做法常被叫做"预条件"（preconditioning），意思是优化之前先把问题的尺度调平。
+其中 $F_\theta$ 是网络本身的输出，$\sigma_\text{data}$ 是数据的标准差。$c_\text{skip}\,y$ 是直接从输入抄过来的部分，网络只负责剩下的修正，再乘 $c_\text{out}$ 调到合适的大小。$\sigma$ 很小时 $c_\text{skip}\approx1$，结果主要靠抄输入，网络只修一点残差；$\sigma$ 很大时 $c_\text{skip}\approx0$、$c_\text{out}\approx\sigma_\text{data}$，网络基本要自己画出整张图。这两个系数是专门选的：它们让网络在每个噪声水平上要拟合的目标，方差都是 1（推导见下）。
+
+**第二步：loss 权重取 $\lambda=1/c_\text{out}^2$。** $D$ 里网络的部分乘了 $c_\text{out}$，所以干净图上的误差是网络输出误差的 $c_\text{out}$ 倍，平方后是 $c_\text{out}^2$ 倍。乘上
+
+$$
+\lambda(\sigma)=\frac{1}{c_\text{out}(\sigma)^2}=\frac{\sigma^2+\sigma_\text{data}^2}{(\sigma\,\sigma_\text{data})^2}
+$$
+
+正好抵消，loss 变成网络输出上不加权的 MSE。第一步已经保证这个 MSE 的目标在每个噪声水平上大小一样，所以训练刚开始时，各噪声水平的 loss 大小差不多。
+
+这种"先把问题的尺度调平，再去优化"的做法，常被叫做预条件（preconditioning）。
 
 <details class="derive"><summary>推导：为什么 λ = 1/c_out² 等于网络输出上权重为 1</summary>
-
-EDM 的系数是
-
-$$
-c_\text{skip}=\frac{\sigma_\text{data}^2}{\sigma^2+\sigma_\text{data}^2},\qquad
-c_\text{out}=\frac{\sigma\,\sigma_\text{data}}{\sqrt{\sigma^2+\sigma_\text{data}^2}} .
-$$
 
 **第 1 步：把 loss 改写到 $F_\theta$ 上。** 网络输入是 $y=x+\sigma\epsilon$，输出 $D=c_\text{skip}\,y+c_\text{out}F_\theta$。于是
 
@@ -259,7 +268,15 @@ $$
 
 </details>
 
-EDM2（Karras et al., 2024）发现，这种平衡只在训练开始时成立。训练一段时间后，各噪声水平的 loss 会各自变大变小，又不平了。它的办法是给每个 $\sigma$ 再学一个数 $u(\sigma)$，loss 改成 $\lambda(\sigma)\,\ell/e^{u(\sigma)}+u(\sigma)$。学到最优时，$e^{u}$ 正好等于这个噪声水平当前的平均 loss，于是每个噪声水平的 loss 都被除以它自己的大小，一直保持在 1 附近。EDM2 还把 Adam 的 $\beta_2$ 从 0.999 调到 0.99。$\beta_2$ 决定 Adam 对梯度大小记忆多久，调小它是为了让 Adam 更快跟上梯度大小的变化。第 5 节会再讲到这一点。
+但这只保证训练刚开始时各噪声水平的 loss 一样大。EDM2（Karras et al., 2024）发现，训练一段时间后，有的噪声水平 loss 降得快，有的降得慢，又不平了。它的办法是让每个噪声水平的 loss 自动除以自己当前的大小。具体做法是给每个 $\sigma$ 再学一个数 $u(\sigma)$，把 loss 改成
+
+$$
+\frac{\lambda(\sigma)\,\ell}{e^{u(\sigma)}}+u(\sigma).
+$$
+
+后面的 $+u$ 是为了防止 $u$ 无限变大、把 loss 压成 0。在这个式子里，$u$ 学到最优时正好满足 $e^{u}=$ 这个噪声水平当前的平均 loss（推导见下），所以第一项一直在 1 附近：loss 大的噪声水平被除以一个大数，loss 小的被除以一个小数。
+
+EDM2 还把 Adam 的 $\beta_2$ 从 0.999 调到 0.99。$\beta_2$ 越大，Adam 记住过去梯度大小的时间越长（0.999 约 1000 步，0.99 约 100 步）。调小它，是为了让 Adam 更快跟上梯度大小的变化。5.3 节会再讲到这一点。
 
 <details class="derive"><summary>推导：为什么 e^u 会等于平均 loss</summary>
 
