@@ -39,7 +39,12 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-When $a=0$, $R=1$ with probability FP, so $\mathbb E[R\mid a=0]=\mathrm{FP}$. When $a=1$, $R=1$ with probability $1-\mathrm{FN}$, so $\mathbb E[R\mid a=1]=1-\mathrm{FN}=\mathrm{FP}+(1-\mathrm{FP}-\mathrm{FN})$. Since $r(0)=0$ and $r(1)=1$, the two cases combine into the formula above.
+Compute the two values of $a$ separately. $R$ takes only the values 0 and 1, so $\mathbb E[R\mid a]=0\cdot P(R=0\mid a)+1\cdot P(R=1\mid a)=P(R=1\mid a)$.
+
+* $a=0$ (wrong answer): by definition $P(R=1\mid a=0)=\mathrm{FP}$, so $\mathbb E[R\mid a=0]=\mathrm{FP}$.
+* $a=1$ (correct answer): by definition $P(R=0\mid a=1)=\mathrm{FN}$, so $P(R=1\mid a=1)=1-\mathrm{FN}$ and $\mathbb E[R\mid a=1]=1-\mathrm{FN}$.
+
+Rewrite the $a=1$ value as $1-\mathrm{FN}=\mathrm{FP}+(1-\mathrm{FP}-\mathrm{FN})=\mathrm{FP}+\Delta$. The two cases are then $\mathrm{FP}+\Delta\cdot0$ and $\mathrm{FP}+\Delta\cdot1$. Since $r(0)=0$ and $r(1)=1$, both are $\mathbb E[R\mid a]=\mathrm{FP}+\Delta\,r(a)$.
 
 </details>
 
@@ -90,17 +95,54 @@ $$
 
 <details class="derive"><summary>Derivation: logit dynamics</summary>
 
-$J_{\text{true}}(\theta)=P(a=1)=p=\sigma(\theta)$, and $\sigma'(\theta)=\sigma(\theta)(1-\sigma(\theta))=p(1-p)$, so $\nabla_\theta J_{\text{noisy}}=\Delta\,p(1-p)$.
-
-The same result comes directly from the REINFORCE estimator. With $\nabla_\theta\log\pi(1)=1-p$ and $\nabla_\theta\log\pi(0)=-p$,
+**Step 1: the objective.** Take the expectation over $R$ given $a$, then sum over $a\sim\pi_\theta$, and use Result 1:
 
 $$
-\mathbb E\big[R\,\nabla_\theta\log\pi(a)\big]
-=p\,(1-\mathrm{FN})(1-p)+(1-p)\,\mathrm{FP}\,(-p)
-=\Delta\,p(1-p).
+J_{\text{noisy}}(\theta)=\sum_{a\in\{0,1\}}\pi_\theta(a)\,\mathbb E[R\mid a]
+=\sum_a\pi_\theta(a)\big(\mathrm{FP}+\Delta\,r(a)\big)
+=\mathrm{FP}\underbrace{\sum_a\pi_\theta(a)}_{=1}+\Delta\underbrace{\sum_a\pi_\theta(a)\,r(a)}_{=J_{\text{true}}(\theta)} .
 $$
 
-Subtracting any constant baseline $b$ leaves the expectation unchanged, because $\mathbb E[\nabla_\theta\log\pi(a)]=0$.
+The first equality uses that the distribution of $R$ given $a$ does not depend on $\theta$ (the noise depends only on whether the answer is correct). FP is a constant and vanishes under differentiation, so $\nabla_\theta J_{\text{noisy}}=\Delta\,\nabla_\theta J_{\text{true}}$.
+
+**Step 2: the gradient in the two-action model.** $J_{\text{true}}(\theta)=\pi_\theta(1)\cdot1+\pi_\theta(0)\cdot0=p=\sigma(\theta)$. The derivative of the sigmoid is
+
+$$
+\sigma'(\theta)=\frac{e^{-\theta}}{(1+e^{-\theta})^2}=\frac{1}{1+e^{-\theta}}\cdot\frac{e^{-\theta}}{1+e^{-\theta}}=\sigma(\theta)\big(1-\sigma(\theta)\big)=p(1-p),
+$$
+
+so $\nabla_\theta J_{\text{noisy}}=\Delta\,p(1-p)$. Gradient ascent $\theta\leftarrow\theta+\eta\,\nabla_\theta J_{\text{noisy}}$, written in continuous time, is $\dot\theta=\eta\,\Delta\,p(1-p)$.
+
+**Step 3: check with the REINFORCE estimator.** Training actually uses the single-sample estimate $R\,\nabla_\theta\log\pi_\theta(a)$. First the score functions of the two actions:
+
+$$
+\nabla_\theta\log\pi_\theta(1)=\nabla_\theta\log\sigma(\theta)=\frac{\sigma'(\theta)}{\sigma(\theta)}=1-p,
+\qquad
+\nabla_\theta\log\pi_\theta(0)=\nabla_\theta\log\big(1-\sigma(\theta)\big)=\frac{-\sigma'(\theta)}{1-\sigma(\theta)}=-p .
+$$
+
+Both can be written $\nabla_\theta\log\pi_\theta(a)=a-p$. Expand the expectation of the estimator over the two values of $a$; each term is "probability of picking the action × expected $R$ given the action × score function":
+
+$$
+\begin{aligned}
+\mathbb E\big[R\,\nabla_\theta\log\pi_\theta(a)\big]
+&=\underbrace{p}_{\pi(1)}\cdot\underbrace{(1-\mathrm{FN})}_{\mathbb E[R\mid a=1]}\cdot\underbrace{(1-p)}_{\nabla\log\pi(1)}
++\underbrace{(1-p)}_{\pi(0)}\cdot\underbrace{\mathrm{FP}}_{\mathbb E[R\mid a=0]}\cdot\underbrace{(-p)}_{\nabla\log\pi(0)}\\
+&=p(1-p)\big[(1-\mathrm{FN})-\mathrm{FP}\big]=\Delta\,p(1-p),
+\end{aligned}
+$$
+
+which matches Step 2.
+
+**Step 4: a baseline does not change the expectation.** For any constant $b$,
+
+$$
+\mathbb E\big[b\,\nabla_\theta\log\pi_\theta(a)\big]=b\,\big[p\,(1-p)+(1-p)(-p)\big]=0 .
+$$
+
+This is the two-action case of the score-function identity $\mathbb E_{a\sim\pi_\theta}[\nabla_\theta\log\pi_\theta(a)]=\sum_a\nabla_\theta\pi_\theta(a)=\nabla_\theta\sum_a\pi_\theta(a)=\nabla_\theta1=0$. So replacing $R$ by $R-b$ leaves the expected gradient at $\Delta\,p(1-p)$. With $b=\mathrm{FP}$, the expectation of $R-b$ given $a$ is exactly $\Delta\,r(a)$; this is what "a baseline removes the intercept" in Result 1 means.
+
+**Step 5: the end point.** When $\Delta>0$, every finite $\theta$ has $p(1-p)>0$, so $\dot\theta=\eta\,\Delta\,p(1-p)>0$ and $\theta$ increases monotonically. It cannot converge to a finite value $\theta^*$: if it did, $\dot\theta$ would tend to $\eta\,\Delta\,p^*(1-p^*)>0$ and $\theta$ would keep growing at a positive rate, a contradiction. So $\theta\to\infty$ and $p\to1$, the same end point as with clean reward.
 
 </details>
 
@@ -111,6 +153,33 @@ Without KL, as long as $\Delta>0$, policy gradient on the noisy reward still end
 </div>
 
 Noise also makes the gradient estimate noisier. $R$ is Bernoulli with mean $m=\mathrm{FP}+\Delta p$ and variance $m(1-m)$. The clean reward's variance $p(1-p)$ goes to zero as the policy improves. The noisy one is still $\mathrm{FN}(1-\mathrm{FN})$ at $p=1$.
+
+<details class="derive"><summary>Derivation: mean and variance of the noisy reward</summary>
+
+**Mean.** Split by $a$ (law of total probability):
+
+$$
+m=P(R=1)=P(a=1)\,P(R=1\mid a=1)+P(a=0)\,P(R=1\mid a=0)=p\,(1-\mathrm{FN})+(1-p)\,\mathrm{FP}=\mathrm{FP}+\Delta p .
+$$
+
+**Variance.** $R\in\{0,1\}$, so $R^2=R$, $\mathbb E[R^2]=\mathbb E[R]=m$, and $\operatorname{Var}(R)=\mathbb E[R^2]-m^2=m(1-m)$. This is the Bernoulli variance.
+
+**Splitting it in two.** Use the law of total variance, $\operatorname{Var}(R)=\mathbb E\big[\operatorname{Var}(R\mid a)\big]+\operatorname{Var}\big(\mathbb E[R\mid a]\big)$:
+
+* Part (i), spread caused by the flips. Given $a=1$, $R$ is Bernoulli with parameter $1-\mathrm{FN}$, variance $(1-\mathrm{FN})\mathrm{FN}$. Given $a=0$, $R$ is Bernoulli with parameter FP, variance $\mathrm{FP}(1-\mathrm{FP})$. Weighting by the probabilities of $a$: $\mathbb E[\operatorname{Var}(R\mid a)]=p\,\mathrm{FN}(1-\mathrm{FN})+(1-p)\,\mathrm{FP}(1-\mathrm{FP})$.
+* Part (ii), spread caused by different actions. By Result 1, $\mathbb E[R\mid a]=\mathrm{FP}+\Delta a$ is an affine function of $a$, and $a$ is Bernoulli with parameter $p$, so $\operatorname{Var}(\mathbb E[R\mid a])=\Delta^2\operatorname{Var}(a)=\Delta^2p(1-p)$.
+
+Together,
+
+$$
+m(1-m)=\underbrace{p\,\mathrm{FN}(1-\mathrm{FN})+(1-p)\,\mathrm{FP}(1-\mathrm{FP})}_{\text{(i)}}+\underbrace{\Delta^2\,p(1-p)}_{\text{(ii)}} .
+$$
+
+Numerical check: with FP = 0.3, FN = 0, $p=0.5$, the left side has $m=0.65$ and $m(1-m)=0.2275$; the right side is $0+0.5\times0.21+0.49\times0.25=0.105+0.1225=0.2275$.
+
+Only part (ii) carries information about which action was sampled; part (i) is pure noise. With clean reward (FP = FN = 0, $\Delta=1$) part (i) is zero, the variance is $p(1-p)$, and it goes to zero as $p\to1$. With FN, part (ii) is zero at $p=1$ but part (i) is still $\mathrm{FN}(1-\mathrm{FN})$, which is $m(1-m)$ at $m=1-\mathrm{FN}$. Noise shrinks part (ii) by $\Delta^2$ and adds part (i), so the useful share of the spread in $R$ goes down.
+
+</details>
 
 ## 3. GRPO: dividing by the group std
 
@@ -128,17 +197,45 @@ $$
 
 <details class="derive"><summary>Derivation: the large-group limit</summary>
 
-As $G\to\infty$, $A_i\to(R_i-m)/s$. Here $m$ is a constant baseline and $1/s$ a constant scale, so the expected gradient is the Section 2 result divided by $s$:
+**Step 1: limits of the group statistics.** Within a group, $R_1,\dots,R_G$ are i.i.d. Bernoulli with parameter $m=\mathrm{FP}+\Delta p$ (Section 2). By the law of large numbers, the group mean $\bar R=\frac1G\sum_jR_j\to m$ as $G\to\infty$. Since $R_j^2=R_j$ for $R_j\in\{0,1\}$, the (population) group variance simplifies to
 
 $$
-\mathbb E\big[A\,\nabla_\theta\log\pi(a)\big]=\frac{1}{s}\,\mathbb E\big[(R-m)\,\nabla_\theta\log\pi(a)\big]=\frac{\Delta\,p(1-p)}{s}.
+\frac1G\sum_j(R_j-\bar R)^2=\frac1G\sum_jR_j^2-\bar R^2=\bar R-\bar R^2=\bar R(1-\bar R)\;\longrightarrow\;m(1-m)=s^2 .
 $$
 
-Section 4.3 treats finite $G$.
+The sample variance, which divides by $G-1$, has an extra factor $G/(G-1)\to1$ and the same limit. Hence $A_i\to(R_i-m)/s$.
+
+**Step 2: the expected gradient.** GRPO's update direction is $\frac1G\sum_iA_i\,\nabla_\theta\log\pi_\theta(a_i)$. For finite $G$, $A_i$ depends on the other samples in the group through the group mean and std, and also on $R_i$ itself; but $R_i$ contributes only $R_i/G$ to the group mean and $O(1/G)$ to the group variance, so this coupling disappears as $G\to\infty$ and each term has the single-sample expectation $\mathbb E[A\,\nabla_\theta\log\pi_\theta(a)]$. Since $m$ and $s$ are constants, they come out of the expectation:
+
+$$
+\mathbb E\big[A\,\nabla_\theta\log\pi_\theta(a)\big]
+=\frac1s\Big(\mathbb E\big[R\,\nabla_\theta\log\pi_\theta(a)\big]-m\,\mathbb E\big[\nabla_\theta\log\pi_\theta(a)\big]\Big)
+=\frac1s\big(\Delta\,p(1-p)-m\cdot0\big)=\frac{\Delta\,p(1-p)}{s}.
+$$
+
+The first term uses Step 3 of the Section 2 derivation, the second uses $\mathbb E[\nabla_\theta\log\pi_\theta(a)]=0$ (Step 4 there). Multiplying by the learning rate $\eta$ gives $\dot\theta$ in the text.
+
+With finite $G$ the group std can be zero and this limit no longer applies; see Section 4.3.
 
 </details>
 
 Noise compresses the reward gap to $\Delta$, and dividing by $s$ stretches part of it back. The compensation is incomplete because $s$ measures the total spread of $R$, including the noise itself.
+
+<details class="derive"><summary>Derivation: why the compensation is incomplete</summary>
+
+With clean reward, $m=p$ and $s=\sqrt{p(1-p)}$, so GRPO's push is $p(1-p)\cdot1/\sqrt{p(1-p)}$. With noise the push is $p(1-p)\cdot\Delta/s$. So it is enough to compare $\Delta/s$ with $1/\sqrt{p(1-p)}$.
+
+The variance derivation in Section 2 splits $s^2=m(1-m)$ into the non-negative part (i) plus $\Delta^2p(1-p)$, so
+
+$$
+s^2\ge\Delta^2p(1-p)\quad\Longrightarrow\quad\frac{\Delta}{s}\le\frac{1}{\sqrt{p(1-p)}} .
+$$
+
+For $0<p<1$, equality requires part (i) to vanish, which means FN and FP are each 0 or 1; with $\Delta>0$ that leaves only FP = FN = 0. So whenever there is noise, the push after dividing by $s$ is still strictly smaller than the clean push.
+
+A numerical example: with FP = 0.3, FN = 0, $p=0.5$, we get $m=0.65$, $s=\sqrt{0.65\times0.35}\approx0.477$ and $\Delta/s\approx0.7/0.477\approx1.47$, against $1/\sqrt{0.25}=2$ for clean reward. The noisy push is $1.47/2\approx0.73$ of the clean push, only slightly above the 0.7 without the division by $s$.
+
+</details>
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-curves-mobile.svg" /><img src="/figures/rn-curves.svg" alt="Simulated learning curves of P(correct) from 0.1 under clean reward, FP=0.3, FN=0.3 and both, for three update rules. All runs converge to 1. The FP=FN=0.3 curve is slowest in every panel. Under the reward-weighted rule, FP=0.3 is clearly slower than FN=0.3." width="1300" height="400" loading="lazy" /></picture>
@@ -170,7 +267,49 @@ $$
 
 <details class="derive"><summary>Derivation</summary>
 
-Write $q_a=\mathbb E[R\mid a]$. Maximise $\sum_a\pi(a)q_a-\beta\sum_a\pi(a)\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}$ subject to $\sum_a\pi(a)=1$. Setting the derivative in $\pi(a)$ to zero gives $q_a-\beta\big(\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}+1\big)-\mu=0$, so $\pi(a)\propto\pi_{\text{ref}}(a)e^{q_a/\beta}$. The log odds between the two actions differ by $(q_1-q_0)/\beta=\Delta/\beta$.
+Write $q_a=\mathbb E[R\mid a]$. For the same reason as in Step 1 of the Section 2 derivation, $\mathbb E_\pi[R]=\sum_a\pi(a)q_a$. So, subject to the constraint $\sum_a\pi(a)=1$, we maximise
+
+$$
+F(\pi)=\sum_a\pi(a)\,q_a-\beta\sum_a\pi(a)\log\frac{\pi(a)}{\pi_{\text{ref}}(a)} .
+$$
+
+**Step 1: the Lagrange condition.** Introduce a multiplier $\mu$ for the normalisation constraint and set $\mathcal L=F(\pi)-\mu\big(\sum_a\pi(a)-1\big)$. Differentiate in one $\pi(a)$, using that the derivative of $\pi(a)\log\pi(a)$ is $\log\pi(a)+1$:
+
+$$
+\frac{\partial\mathcal L}{\partial\pi(a)}=q_a-\beta\Big(\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}+1\Big)-\mu=0 .
+$$
+
+**Step 2: solve for $\pi(a)$.** Rearrange, divide by $\beta$ and exponentiate:
+
+$$
+\log\pi(a)=\log\pi_{\text{ref}}(a)+\frac{q_a}{\beta}-1-\frac{\mu}{\beta}
+\quad\Longrightarrow\quad
+\pi(a)=\pi_{\text{ref}}(a)\,e^{q_a/\beta}\cdot e^{-1-\mu/\beta}.
+$$
+
+The last factor does not depend on $a$ and is fixed by the constraint: summing over $a$ must give 1, so $e^{-1-\mu/\beta}=1\big/\sum_b\pi_{\text{ref}}(b)e^{q_b/\beta}$. Therefore
+
+$$
+\pi^*(a)=\frac{\pi_{\text{ref}}(a)\,e^{q_a/\beta}}{\sum_b\pi_{\text{ref}}(b)\,e^{q_b/\beta}} .
+$$
+
+The first term of $F$ is linear in $\pi$ and the second is $-\beta$ times the KL, which is strictly convex in $\pi$, so $F$ is strictly concave and this stationary point is the unique maximum.
+
+**Step 3: log odds for two actions.** Take the ratio of the two actions; the normalising constant cancels:
+
+$$
+\operatorname{logit}p^*=\log\frac{\pi^*(1)}{\pi^*(0)}=\log\frac{\pi_{\text{ref}}(1)}{\pi_{\text{ref}}(0)}+\frac{q_1-q_0}{\beta}=\operatorname{logit}p_{\text{ref}}+\frac{(1-\mathrm{FN})-\mathrm{FP}}{\beta}=\operatorname{logit}p_{\text{ref}}+\frac{\Delta}{\beta}.
+$$
+
+**Step 4: the equivalent KL coefficient.** With clean reward $q_1-q_0=1$, and a KL coefficient $\beta'$ gives the end point $\operatorname{logit}p_{\text{ref}}+1/\beta'$. Setting $1/\beta'=\Delta/\beta$ gives $\beta'=\beta/\Delta$. Another way to see it, which does not depend on the number of actions: for $\Delta>0$, by Result 1,
+
+$$
+\mathbb E_\pi[R]-\beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})=\mathrm{FP}+\Delta\Big(\mathbb E_\pi[r]-\frac{\beta}{\Delta}\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})\Big),
+$$
+
+and neither adding the constant FP nor multiplying by the positive $\Delta$ moves the maximiser. So the noisy objective has the same optimum as "clean reward with KL coefficient $\beta/\Delta$".
+
+**Link to the dynamics.** The dynamics of Section 4.2 without GRPO's $1/s$ (that is, with raw reward) are $\dot\theta=p(1-p)\big[\Delta-\beta(\theta-\theta_{\text{ref}})\big]$, whose zero $\theta-\theta_{\text{ref}}=\Delta/\beta$ is exactly the result of Step 3.
 
 </details>
 
@@ -190,7 +329,30 @@ $$
 
 <details class="derive"><summary>Derivation: gradient of the KL term</summary>
 
-For a Bernoulli policy, $\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})=p\log\frac{p}{p_{\text{ref}}}+(1-p)\log\frac{1-p}{1-p_{\text{ref}}}$. Its derivative in $p$ is $\operatorname{logit}p-\operatorname{logit}p_{\text{ref}}=\theta-\theta_{\text{ref}}$; multiply by $dp/d\theta=p(1-p)$. The reward term is the result of Section 3.
+Take $\eta=1$ here: $\eta$ only changes the time scale, not the end point. The objective is $J(\theta)-\beta\,\mathrm{KL}(\pi_\theta\,\|\,\pi_{\text{ref}})$, and $\dot\theta$ is its derivative in $\theta$.
+
+**The KL term.** For a Bernoulli policy,
+
+$$
+\mathrm{KL}(p)=p\log\frac{p}{p_{\text{ref}}}+(1-p)\log\frac{1-p}{1-p_{\text{ref}}} .
+$$
+
+Differentiate term by term in $p$, using $(x\log x)'=\log x+1$:
+
+$$
+\frac{d\,\mathrm{KL}}{dp}=\Big(\log\frac{p}{p_{\text{ref}}}+1\Big)-\Big(\log\frac{1-p}{1-p_{\text{ref}}}+1\Big)
+=\log\frac{p}{1-p}-\log\frac{p_{\text{ref}}}{1-p_{\text{ref}}}=\theta-\theta_{\text{ref}} .
+$$
+
+The last step uses $\operatorname{logit}p=\theta$. By the chain rule and $dp/d\theta=p(1-p)$ (the sigmoid derivative from Section 2),
+
+$$
+\frac{d\,\mathrm{KL}}{d\theta}=p(1-p)\,(\theta-\theta_{\text{ref}}) .
+$$
+
+**The reward term.** The large-group limit of Section 3 gives $\Delta\,p(1-p)/s(p)$.
+
+**Together.** $\dot\theta=\Delta\,p(1-p)/s(p)-\beta\,p(1-p)(\theta-\theta_{\text{ref}})$; factoring out $p(1-p)$ gives the formula in the text. The end point is where the bracket vanishes: $\Delta/s(p^*)=\beta(\theta^*-\theta_{\text{ref}})$.
 
 </details>
 
@@ -198,6 +360,35 @@ The $s(p)$ in the reward push $\Delta/s(p)$ breaks the symmetry. Swapping FP and
 
 * With $\mathrm{FN}=0$, $p\to1$ means $m\to1$ and $s\to0$. The reward push $\Delta/s$ grows without bound and eventually beats the linearly growing KL pull. Below a critical $\beta$, the policy saturates at $p=1$ as if there were no KL. The same happens with clean reward.
 * With $\mathrm{FN}>0$, $s\ge\sqrt{\mathrm{FN}(1-\mathrm{FN})}$ near convergence. The push stays bounded, and KL balances it at some $p^*<1$.
+
+<details class="derive"><summary>Derivation: the push in the two cases</summary>
+
+Write the bracket as $f(\theta)=\Delta/s(p)-\beta(\theta-\theta_{\text{ref}})$. Since $p(1-p)>0$, $\dot\theta$ has the sign of $f$. Starting from $\theta=\theta_{\text{ref}}$, $f(\theta_{\text{ref}})=\Delta/s>0$, so $\theta$ moves up and stops where $f$ first reaches zero; if $f$ stays positive, $\theta\to\infty$, that is $p\to1$.
+
+**FN = 0.** Then $\Delta=1-\mathrm{FP}$ and $m=\mathrm{FP}+(1-\mathrm{FP})p$, so
+
+$$
+1-m=(1-\mathrm{FP})-(1-\mathrm{FP})\,p=(1-\mathrm{FP})(1-p),\qquad
+s^2=m(1-m)\approx(1-\mathrm{FP})(1-p) ,
+$$
+
+where the approximation uses $m\to1$ as $p\to1$. Also $1-p=1/(1+e^{\theta})\approx e^{-\theta}$, so the push is
+
+$$
+\frac{\Delta}{s}\approx\frac{1-\mathrm{FP}}{\sqrt{(1-\mathrm{FP})\,e^{-\theta}}}=\sqrt{1-\mathrm{FP}}\;e^{\theta/2},
+$$
+
+which grows exponentially in $\theta$, while the KL pull $\beta(\theta-\theta_{\text{ref}})$ grows only linearly. So $f>0$ for all large enough $\theta$. For larger $\beta$, $f$ can first drop to zero somewhere in between, and the policy stops there; for smaller $\beta$, $f$ is positive along the whole path and the policy saturates at $p=1$. The threshold is
+
+$$
+\beta_c=\min_{\theta>\theta_{\text{ref}}}\frac{\Delta}{s(p)\,(\theta-\theta_{\text{ref}})} ,
+$$
+
+since $\beta<\beta_c$ is equivalent to $f(\theta)>0$ for every $\theta>\theta_{\text{ref}}$. (The minimised function tends to infinity both as $\theta\to\theta_{\text{ref}}$ and as $\theta\to\infty$, so the minimum exists.) Clean reward is the special case FP = 0.
+
+**FN > 0.** As $p\to1$, $m\to1-\mathrm{FN}<1$ and $s\to\sqrt{\mathrm{FN}(1-\mathrm{FN})}>0$, so the push $\Delta/s$ is bounded on a stretch of $p$ near 1. The bound in the text follows from this: $m(1-m)$ is a downward parabola in $m$, decreasing for $m\ge\tfrac12$; $m$ increases with $p$ up to $1-\mathrm{FN}$. So for $\mathrm{FN}<\tfrac12$, on the stretch where $m\ge\tfrac12$ (near convergence), $s^2\ge(1-\mathrm{FN})\,\mathrm{FN}$ and the push is at most $\Delta/\sqrt{\mathrm{FN}(1-\mathrm{FN})}$. The KL pull grows without bound in $\theta$, so $f$ eventually becomes negative. Since $f$ is continuous, the intermediate value theorem gives a finite $\theta^*$ with $f(\theta^*)=0$, that is $p^*<1$.
+
+</details>
 
 <div class="widget" data-widget="rnkl">
 <figure>
@@ -215,6 +406,62 @@ This subsection was added after seeing the MNIST results. The analysis above pre
 </div>
 
 The analysis above uses the $G\to\infty$ std. With a finite group, a group where every sample is correct has zero std, and its advantage is defined as zero, not infinity. Near $p=1$ almost every group is like this. Only groups with exactly one wrong sample push: they occur with probability about $G(1-p)$ and each pushes about $1/\sqrt G$. The total push is about $\sqrt G\,(1-p)$, the same order as the KL pull $\beta(1-p)(\theta-\theta_{\text{ref}})$, so there is a finite end point near $\theta\approx\theta_{\text{ref}}+\sqrt G/\beta$.
+
+<details class="derive"><summary>Derivation: the push and the end point for a finite group</summary>
+
+Start with clean reward ($R=a$), in the region where $p$ is close to 1 and $G(1-p)\ll1$. The group std is first taken as the population std (dividing by $G$); the difference for the sample std comes at the end.
+
+**Step 1: only groups with mixed actions push.** From Section 2, $\nabla_\theta\log\pi_\theta(a)=a-p$. The update from one group is
+
+$$
+\frac1G\sum_iA_i\,(a_i-p)=\frac1G\sum_iA_i\,a_i-\frac pG\sum_iA_i=\frac1G\sum_{i:\,a_i=1}A_i ,
+$$
+
+where the last step uses that standardised advantages sum to zero: $\sum_iA_i=\big(\sum_iR_i-G\bar R\big)/\operatorname{std}=0$. If every sample in a group is correct, every $R_i=1$, the std is zero and the advantages are defined as zero (the implementation adds $10^{-4}$ to the denominator, and the numerator is zero), so the group does not push. More generally, when all actions in a group are the same, every sample has the same $\nabla_\theta\log\pi$ and the update is proportional to $\sum_iA_i=0$.
+
+**Step 2: a group with exactly one wrong sample.** Such a group has $G-1$ samples with $R=1$ and one with $R=0$. Its mean and population std are
+
+$$
+\bar R=\frac{G-1}{G},\qquad
+\operatorname{std}=\sqrt{\bar R(1-\bar R)}=\sqrt{\frac{G-1}{G}\cdot\frac1G}=\frac{\sqrt{G-1}}{G}.
+$$
+
+Write $A^{(1)}$ for the advantage of a correct sample and $A^{(0)}$ for the wrong one:
+
+$$
+A^{(1)}=\frac{1-\frac{G-1}{G}}{\sqrt{G-1}/G}=\frac{1/G}{\sqrt{G-1}/G}=\frac{1}{\sqrt{G-1}},\qquad
+A^{(0)}=\frac{0-\frac{G-1}{G}}{\sqrt{G-1}/G}=-\frac{G-1}{\sqrt{G-1}}=-\sqrt{G-1}.
+$$
+
+Substituting into Step 1, summing over the $G-1$ samples with $a_i=1$:
+
+$$
+\frac1G\sum_{i:\,a_i=1}A_i=\frac1G\,(G-1)\cdot\frac{1}{\sqrt{G-1}}=\frac{\sqrt{G-1}}{G}\approx\frac{1}{\sqrt G}.
+$$
+
+The same comes out without the simplification of Step 1: the correct samples contribute $(G-1)\cdot\frac{1}{\sqrt{G-1}}\cdot(1-p)=\sqrt{G-1}\,(1-p)$, the wrong one contributes $(-\sqrt{G-1})\cdot(-p)=\sqrt{G-1}\,p$, the total is $\sqrt{G-1}$, and dividing by $G$ gives the same result. With $p$ close to 1, the push comes mostly from pushing away the one wrong sample.
+
+**Step 3: average over groups.** A group contains exactly one wrong sample with probability $G(1-p)\,p^{G-1}\approx G(1-p)$ (using $p^{G-1}\approx1$). Two or more wrong samples have probability $O\big(G^2(1-p)^2\big)$, one order smaller, and are dropped. So the expected push is
+
+$$
+G(1-p)\cdot\frac{\sqrt{G-1}}{G}=\sqrt{G-1}\,(1-p)\approx\sqrt G\,(1-p).
+$$
+
+**Step 4: balance against the KL pull.** The KL pull from Section 4.2 is $\beta\,p(1-p)(\theta-\theta_{\text{ref}})\approx\beta(1-p)(\theta-\theta_{\text{ref}})$. Setting the two equal, the factor $(1-p)$ cancels:
+
+$$
+\sqrt{G-1}\,(1-p)=\beta(1-p)(\theta-\theta_{\text{ref}})\quad\Longrightarrow\quad\theta-\theta_{\text{ref}}=\frac{\sqrt{G-1}}{\beta}\approx\frac{\sqrt G}{\beta}.
+$$
+
+Compare $G\to\infty$: there, with FN = 0, the push $\Delta p(1-p)/s$ is about $\sqrt{1-\mathrm{FP}}\sqrt{1-p}$ (Section 4.2 derivation), while the KL pull is $(1-p)$ times $\theta-\theta_{\text{ref}}$, which grows only logarithmically, so the push always wins as $p\to1$. With finite $G$ the push drops to order $(1-p)$, the same order as the pull, so the end point is finite.
+
+**Sample std.** The experiments and the table below use the sample std, which divides by $G-1$. It equals the population std times $\sqrt{G/(G-1)}$, here $1/\sqrt G$. Every advantage is therefore multiplied by $\sqrt{(G-1)/G}$, the push per group becomes $(G-1)/G^{3/2}$, and the end point becomes $\theta-\theta_{\text{ref}}\approx(G-1)/(\sqrt G\,\beta)$. With $G=16$, $\beta=0.5$ and $\theta_{\text{ref}}=\operatorname{logit}0.15\approx-1.73$, this gives $\theta\approx-1.73+15/(4\times0.5)=5.77$ and $p\approx0.997$, close to the 0.996 from exact enumeration in the table.
+
+**With FP.** With FN = 0 and FP > 0, the one wrong sample is scored 1 with probability FP; then every $R$ in the group is 1 and there is no push. Only with probability $1-\mathrm{FP}$ is it scored 0 and gives the push above. So the expected push is multiplied by $1-\mathrm{FP}$ and the end point is about $\theta-\theta_{\text{ref}}\approx(1-\mathrm{FP})\sqrt{G-1}/\beta$, closer to the reference than with clean reward. This is where clean > FP-only in the table comes from. The approximation needs $G(1-p)\ll1$; with FP = 0.3 and $\beta=0.5$ the exact end point $p^*=0.946$ has $G(1-p)\approx0.9$, which is not small, so the table's exact enumeration is the number to use. With FN > 0 the large-group limit already gives a finite end point (Section 4.2), and finite $G$ only adds a small correction.
+
+**The exact computation in the table.** Each sample's $(a,R)$ has four outcomes, $(1,1)$, $(1,0)$, $(0,1)$, $(0,0)$, with probabilities $p(1-\mathrm{FN})$, $p\,\mathrm{FN}$, $(1-p)\mathrm{FP}$, $(1-p)(1-\mathrm{FP})$. A group of 16 is determined by the counts of the four outcomes, which are multinomial. For each combination of counts, compute the group mean, the sample std, each sample's advantage and the group's update $\frac1G\sum_iA_i(a_i-p)$, then sum with the multinomial probabilities as weights to get the expected reward push. Subtract the KL pull $\beta\,p(1-p)(\theta-\theta_{\text{ref}})$, and starting from $\theta_{\text{ref}}$ find the first $\theta$ where the difference is zero; its $p$ is $p^*$. The $G=\infty$ columns use the formula of Section 4.2, again taking the first zero from $\theta_{\text{ref}}$.
+
+</details>
 
 Enumerating every possible group outcome at $G=16$ gives the exact expected update and the end point $p^*$. To match the MNIST experiments in Section 7, this uses $p_{\text{ref}}=0.15$ (the base model's share of 3s) and the sample standard deviation within the group (dividing by $G-1$, the PyTorch default). The figure above uses $p_{\text{ref}}=0.1$, so the $G=\infty$ columns differ from it.
 
@@ -271,32 +518,60 @@ Here $\bar r=\mathbb E[r\mid x_t]$ and $\varepsilon=\mathbb E[u\mid x_t]-v_{\tex
 
 <details class="derive"><summary>Derivation</summary>
 
-Differentiate in $v$: $\partial\ell/\partial v=2\lambda\,r\,(v^+-u)-2\lambda\,(1-r)(v^--u)$. Take the conditional expectation at $x_t$ and set it to zero:
+**Setting.** The training data are samples $x_0$ from the old policy, plus random $t$, $\epsilon$ and the reward $r$. With unlimited capacity, $v(x_t,t)$ can take its value independently at each $(x_t,t)$, so minimising the total expected loss is the same as minimising the conditional expectation $\mathbb E[\ell(v)\mid x_t]$ at each fixed $(x_t,t)$. All expectations below are conditional on $x_t$ (and $t$), and the condition is dropped from the notation; given $x_t$, $v$ and $v_{\text{old}}$ are constant vectors, while $r$ and $u$ are random.
+
+**Step 1: differentiate.** From $v^+=(1-\lambda)v_{\text{old}}+\lambda v$, $\partial v^+/\partial v=\lambda I$; from $v^-=(1+\lambda)v_{\text{old}}-\lambda v$, $\partial v^-/\partial v=-\lambda I$. With $\nabla_y\|y-u\|^2=2(y-u)$ and the chain rule:
+
+$$
+\frac{\partial\ell}{\partial v}=r\cdot2\lambda\,(v^+-u)+(1-r)\cdot2(-\lambda)\,(v^--u)=2\lambda\big[r\,(v^+-u)-(1-r)(v^--u)\big].
+$$
+
+**Step 2: first-order condition.** Take the conditional expectation, set it to zero, and divide by $2\lambda>0$:
 
 $$
 \mathbb E\big[r\,(v^+-u)\big]=\mathbb E\big[(1-r)(v^--u)\big].
 $$
 
-Given $x_t$, $v$ and $v_{\text{old}}$ are constants. Expanding both sides:
+The Hessian of $\ell$ in $v$ is $2\lambda^2r\,I+2\lambda^2(1-r)\,I=2\lambda^2I$, which is positive definite, so this stationary point is the unique minimum.
+
+**Step 3: expand both sides.** $v^\pm$ are constants and come out of the expectation, e.g. $\mathbb E[r\,v^+]=\bar r\,v^+$. Substituting the definitions of $v^\pm$:
 
 $$
 \bar r(1-\lambda)v_{\text{old}}+\bar r\lambda v-\mathbb E[ru]
 =(1-\bar r)(1+\lambda)v_{\text{old}}-(1-\bar r)\lambda v-\mathbb E[(1-r)u].
 $$
 
-Move the terms with $v$ to the left:
+**Step 4: solve for $v$.** Move the terms with $v$ to the left and everything else to the right. On the left, $v$ has coefficient $\bar r\lambda+(1-\bar r)\lambda=\lambda$. On the right, $v_{\text{old}}$ has coefficient
+
+$$
+(1-\bar r)(1+\lambda)-\bar r(1-\lambda)=1+\lambda-\bar r-\bar r\lambda-\bar r+\bar r\lambda=1+\lambda-2\bar r ,
+$$
+
+and the terms with $u$ are $\mathbb E[ru]-\mathbb E[(1-r)u]=\mathbb E[(2r-1)u]$. So
 
 $$
 \lambda v=(1+\lambda-2\bar r)\,v_{\text{old}}+\mathbb E[(2r-1)u].
 $$
 
-Then use $\mathbb E[ru]=\operatorname{Cov}(r,u)+\bar r\,\mathbb E[u]$ and $\mathbb E[u]=v_{\text{old}}+\varepsilon$:
+**Step 5: split off the covariance and the fitting error.** By the definition of covariance, $\operatorname{Cov}(r,u)=\mathbb E[ru]-\bar r\,\mathbb E[u]$, so
 
 $$
-\mathbb E[(2r-1)u]=2\operatorname{Cov}(r,u)+(2\bar r-1)(v_{\text{old}}+\varepsilon).
+\mathbb E[(2r-1)u]=2\,\mathbb E[ru]-\mathbb E[u]=2\operatorname{Cov}(r,u)+2\bar r\,\mathbb E[u]-\mathbb E[u]=2\operatorname{Cov}(r,u)+(2\bar r-1)\,\mathbb E[u].
 $$
 
-Substituting back, the coefficient of $v_{\text{old}}$ becomes $(1+\lambda-2\bar r)+(2\bar r-1)=\lambda$. Dividing by $\lambda$ gives the boxed formula.
+Then substitute the definition of $\varepsilon$, $\mathbb E[u]=v_{\text{old}}+\varepsilon$:
+
+$$
+\mathbb E[(2r-1)u]=2\operatorname{Cov}(r,u)+(2\bar r-1)\,v_{\text{old}}+(2\bar r-1)\,\varepsilon .
+$$
+
+**Step 6: combine.** Substituting into Step 4, the total coefficient of $v_{\text{old}}$ is $(1+\lambda-2\bar r)+(2\bar r-1)=\lambda$:
+
+$$
+\lambda v=\lambda\,v_{\text{old}}+2\operatorname{Cov}(r,u)+(2\bar r-1)\,\varepsilon .
+$$
+
+Dividing both sides by $\lambda$ gives the boxed formula.
 
 </details>
 
@@ -310,6 +585,45 @@ $$
 \operatorname{Cov}(r,u\mid x_t)=\Delta\cdot\operatorname{Cov}\big(\mathbb 1[\text{correct}],u\mid x_t\big).
 $$
 
+<details class="derive"><summary>Derivation: the covariance under noise</summary>
+
+Write $y(x_0)\in\{0,1\}$ for whether $x_0$ is correct.
+
+**Step 1: given $x_t$, $u$ is a function of $x_0$.** Solve $x_t=(1-t)x_0+t\epsilon$ for $\epsilon=\big(x_t-(1-t)x_0\big)/t$ and substitute into $u=\epsilon-x_0$:
+
+$$
+u=\frac{x_t-(1-t)x_0}{t}-x_0=\frac{x_t-(1-t)x_0-t\,x_0}{t}=\frac{x_t-x_0}{t}.
+$$
+
+So given $x_t$ and $t$, the only randomness in $u$ comes from the posterior of $x_0$.
+
+**Step 2: replace $r$ by its expectation given $x_0$.** The noise depends only on whether $x_0$ is correct, and the flips use independent random numbers, unrelated to $\epsilon$ and $t$, so $\mathbb E[r\mid x_0,x_t]=\mathbb E[r\mid x_0]=:g(x_0)$. By the tower property, first averaging over the flips given $(x_0,x_t)$:
+
+$$
+\mathbb E[ru\mid x_t]=\mathbb E\big[\,\mathbb E[r\mid x_0,x_t]\;u\;\big|\;x_t\big]=\mathbb E[g(x_0)\,u\mid x_t],\qquad
+\mathbb E[r\mid x_t]=\mathbb E[g(x_0)\mid x_t].
+$$
+
+In the first equation $u$ can be moved outside the inner expectation because $u$ is fixed once $(x_0,x_t)$ is given (Step 1). Substituting both into $\operatorname{Cov}(r,u\mid x_t)=\mathbb E[ru\mid x_t]-\mathbb E[r\mid x_t]\,\mathbb E[u\mid x_t]$ gives $\operatorname{Cov}(r,u\mid x_t)=\operatorname{Cov}\big(g(x_0),u\mid x_t\big)$.
+
+**Step 3: substitute $g$.** By Result 1, $g(x_0)=\mathrm{FP}+\Delta\,y(x_0)$. Covariance is linear in each argument, and the covariance of a constant with anything is zero:
+
+$$
+\operatorname{Cov}(\mathrm{FP}+\Delta\,y,\,u\mid x_t)=\operatorname{Cov}(\mathrm{FP},u\mid x_t)+\Delta\operatorname{Cov}(y,u\mid x_t)=0+\Delta\operatorname{Cov}(y,u\mid x_t),
+$$
+
+which is the formula in the text.
+
+**Normalised reward.** In normalised NFT, $r$ is computed from the sample's own $R$ and the group statistics. In the large-group limit the group mean and std are constants (Step 1 of the Section 3 derivation), so $r=h(R)$ depends only on $R$. Since $R$ takes only the values 0 and 1, any function $h$ can be written $h(R)=h(0)+\big(h(1)-h(0)\big)R$, an affine function of $R$. Hence
+
+$$
+\operatorname{Cov}(r,u\mid x_t)=\big(h(1)-h(0)\big)\operatorname{Cov}(R,u\mid x_t)=\big(h(1)-h(0)\big)\,\Delta\operatorname{Cov}(y,u\mid x_t).
+$$
+
+The slope $h(1)-h(0)$ does not depend on $x$. Without clipping, $h(R)=\tfrac12+\tfrac12\cdot\tfrac{R-m}{2s}$ and the slope is $1/(4s)$, the same form as GRPO's $1/s$ (with clipping the slope takes a different value but is still a constant). So at the population level normalised NFT also depends on the noise only through $\Delta$ and the group std $s$, as GRPO does in Section 3.
+
+</details>
+
 <div class="key" id="r5">
 
 DiffusionNFT's useful update is $\frac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t)$. At the population level it behaves like policy gradient: $\Delta$ times the speed, FP/FN symmetric.
@@ -320,7 +634,7 @@ Together, the positive and negative branches cancel the constant FP the way a ba
 
 <div class="note">
 
-**My original wrong prediction.** Before the experiments I looked only at the positive branch and treated one NFT step as moving to $\pi^+\propto\pi_{\text{old}}\cdot r$. With a binary reward, this multiplies the odds by $(1-\mathrm{FN})/\mathrm{FP}$: a factor of 2 for FP = 0.5, FN = 0, and infinity for FP = 0, FN = 0.5. So I predicted that FP would hurt far more than FN (the "reward-weighted" panels of the two figures in Section 3). That model leaves out the negative branch, which is exactly what supplies the baseline.
+**My original wrong prediction.** Before the experiments I looked only at the positive branch and treated one NFT step as moving to $\pi^+\propto\pi_{\text{old}}\cdot r$. With a binary reward, $\pi^+(a)\propto\pi_{\text{old}}(a)\,\mathbb E[R\mid a]$, so $\pi^+(1)/\pi^+(0)=\big(\pi_{\text{old}}(1)/\pi_{\text{old}}(0)\big)\cdot(1-\mathrm{FN})/\mathrm{FP}$ and the odds are multiplied by $(1-\mathrm{FN})/\mathrm{FP}$: a factor of 2 for FP = 0.5, FN = 0, and infinity for FP = 0, FN = 0.5. So I predicted that FP would hurt far more than FN (the "reward-weighted" panels of the two figures in Section 3). That model leaves out the negative branch, which is exactly what supplies the baseline.
 
 </div>
 
@@ -336,6 +650,39 @@ Over repeated updates, the error is multiplied by $(1-c)$ each time:
 
 * For $0<c<2$, that is $\tfrac12<\bar r<\tfrac12+\lambda$, $|1-c|<1$ and the error shrinks.
 * For $c<0$, that is $\bar r<\tfrac12$, $|1-c|>1$ and the error grows.
+
+<details class="derive"><summary>Derivation: the remaining error and the iteration</summary>
+
+**Remaining error.** By the definition of $\varepsilon$, $\mathbb E[u\mid x_t]=v_{\text{old}}+\varepsilon$. Subtract the boxed $v^*$, writing $c=(2\bar r-1)/\lambda$:
+
+$$
+\mathbb E[u\mid x_t]-v^*=v_{\text{old}}+\varepsilon-v_{\text{old}}-\tfrac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t)-c\,\varepsilon=(1-c)\,\varepsilon-\tfrac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t).
+$$
+
+**Iteration.** To isolate how the error propagates, simplify: over a few updates the sample distribution stays roughly fixed, so $\mathbb E[u\mid x_t]$, $\bar r$ and the covariance term $C=\operatorname{Cov}(r,u\mid x_t)$ stay roughly fixed; after each update the old model is replaced by $v^*$. Writing $\varepsilon_k$ for the error before update $k$, the formula above gives the linear recursion
+
+$$
+\varepsilon_{k+1}=(1-c)\,\varepsilon_k-\tfrac{2}{\lambda}C .
+$$
+
+Unrolling it gives
+
+$$
+\varepsilon_k=(1-c)^k\,\varepsilon_0-\tfrac{2}{\lambda}C\sum_{j=0}^{k-1}(1-c)^j .
+$$
+
+The second term is the accumulated useful update. The first is the initial error, multiplied by $(1-c)$ each time; it goes to zero if and only if $|1-c|<1$, that is $0<c<2$.
+
+**In terms of $\bar r$.** With $c=(2\bar r-1)/\lambda$ and $\lambda>0$:
+
+* $c>0\iff\bar r>\tfrac12$, and $c<2\iff2\bar r-1<2\lambda\iff\bar r<\tfrac12+\lambda$. So $0<c<2\iff\tfrac12<\bar r<\tfrac12+\lambda$.
+* $c<0\iff\bar r<\tfrac12$; then $1-c>1$ and the initial error grows like $(1-c)^k$.
+
+Also, $\bar r\le1$ gives $c\le1/\lambda$. For $\lambda\ge\tfrac12$, $c>2$ cannot happen; for $\lambda<\tfrac12$, $\bar r>\tfrac12+\lambda$ also gives $1-c<-1$, and the error grows while flipping sign (Section 9).
+
+**The old model in practice.** In the experiments the old model is an EMA that moves only 10% toward the trained model each iteration (Section 7.1), so the per-iteration factor is $1-0.1c$ rather than $1-c$: same direction, smaller size (Section 8.1). The recursion above is a linearisation at a fixed sample distribution. It says which way the error moves, not how large it ends up.
+
+</details>
 
 When most samples have $r=0$, the loss is mostly pushing the model away from its own outputs. Pushing away has no fixed target, so whatever error the model already has gets reinforced instead of corrected.
 
@@ -359,21 +706,101 @@ With $\lambda=1$, $c=2\bar r-1$, and the unstable condition is just $\bar r<\tfr
 
 </div>
 
+<details class="derive"><summary>Derivation: the mean rewards and unstable ranges in the table</summary>
+
+With raw reward, $r=R$, and the fraction of samples scored 1 is $\mathbb E[R]=p(1-\mathrm{FN})+(1-p)\mathrm{FP}=\mathrm{FP}+\Delta p$ (the $m$ of the variance derivation in Section 2). The table uses this global mean as $\bar r$. Strictly, $\bar r=\mathbb E[r\mid x_t]$ varies with $x_t$: as $t\to1$, $x_t$ is nearly pure noise and carries no information about $x_0$, so $\bar r$ tends to the global mean; at small $t$, $\bar r$ is close to a single sample's $\mathbb E[r\mid x_0]$, which is $\mathrm{FP}+\Delta$ (correct sample) or $\mathrm{FP}$ (wrong sample). By the tower property the global mean is the average of $\bar r$ over $x_t$, so a global mean below ½ means at least part of the $x_t$ are in the unstable range.
+
+Solving $\bar r<\tfrac12$ row by row:
+
+* Clean: $\bar r=p<\tfrac12$.
+* FP = 0.3 ($\Delta=0.7$): $0.3+0.7p<0.5\iff p<0.2/0.7\approx0.29$.
+* FN = 0.3 ($\Delta=0.7$): $0.7p<0.5\iff p<0.5/0.7\approx0.71$.
+* FP = FN = 0.3 ($\Delta=0.4$): $0.3+0.4p<0.5\iff p<0.2/0.4=0.5$.
+* Group-centred ($r=R-\bar R+\tfrac12$): each group has $\frac1G\sum_ir_i=\bar R-\bar R+\tfrac12=\tfrac12$. The normalised reward without clipping also has $\sum_iA_i=0$, so its mean is exactly ½; the small bias from clipping is in Section 5.5.
+
+</details>
+
 FN lowers the ceiling on $\bar r$: with FN = 0.3 the model must pass $p=0.71$ to leave the unstable range, while with FP = 0.3 it only needs to pass 0.29.
 
 ### 5.5 Relation to the DiffusionNFT paper
 
 [DiffusionNFT's Theorem 3.2](https://arxiv.org/abs/2509.16117) states that with unlimited data and model capacity, the optimum is $v^*=v_{\text{old}}+\tfrac{2}{\beta}\,\alpha(x_t)\,(v^+_{\text{pos}}-v_{\text{old}})$, where $\alpha(x_t)=\bar r$ and $v^+_{\text{pos}}$ is the velocity of the reward-weighted distribution $\pi^+$. The proof takes $v_{\text{old}}$ to be the exact velocity of the old policy's samples, that is $\varepsilon=0$. Under that assumption, $\bar r\,(v^+_{\text{pos}}-\mathbb E[u\mid x_t])=\operatorname{Cov}(r,u\mid x_t)$ and the two results agree. The formula above only adds the $\varepsilon$ term, which appears once the perfect-fit assumption is dropped. In practice $v_{\text{old}}$ is an EMA of a finite network sampled with a coarse sampler, so the assumption never holds exactly.
 
+<details class="derive"><summary>Derivation: the two results agree under a perfect fit</summary>
+
+**Step 1: the velocity of $\pi^+$ at $x_t$.** Write $g(x_0)=\mathbb E[r\mid x_0]$ and $\pi^+(x_0)=\pi_{\text{old}}(x_0)\,g(x_0)/Z$ with normalising constant $Z$. Both distributions use the same noising process $q(x_t\mid x_0)$. By Bayes' rule, the posterior of $x_0$ under $\pi^+$ is
+
+$$
+p^+(x_0\mid x_t)=\frac{\pi^+(x_0)\,q(x_t\mid x_0)}{\int\pi^+(x_0')\,q(x_t\mid x_0')\,dx_0'}
+=\frac{\pi_{\text{old}}(x_0)\,q(x_t\mid x_0)\,g(x_0)}{\int\pi_{\text{old}}(x_0')\,q(x_t\mid x_0')\,g(x_0')\,dx_0'}
+=p_{\text{old}}(x_0\mid x_t)\,\frac{g(x_0)}{\mathbb E[g(x_0)\mid x_t]} .
+$$
+
+The second equality cancels $Z$; the third writes the numerator as $p_{\text{old}}(x_0\mid x_t)\,p_{\text{old}}(x_t)\,g(x_0)$ and the denominator as $p_{\text{old}}(x_t)\,\mathbb E[g(x_0)\mid x_t]$, then cancels $p_{\text{old}}(x_t)$. The flow-matching velocity is the conditional expectation of $u$ given $x_t$, so
+
+$$
+v^+_{\text{pos}}=\mathbb E_{p^+}[u\mid x_t]=\frac{\mathbb E[g(x_0)\,u\mid x_t]}{\mathbb E[g(x_0)\mid x_t]}=\frac{\mathbb E[ru\mid x_t]}{\bar r},
+$$
+
+where the last step uses the two equations of Step 2 in the Section 5.3 derivation.
+
+**Step 2: relation to the covariance.** Multiply by $\bar r$ and subtract $\bar r\,\mathbb E[u\mid x_t]$:
+
+$$
+\bar r\big(v^+_{\text{pos}}-\mathbb E[u\mid x_t]\big)=\mathbb E[ru\mid x_t]-\bar r\,\mathbb E[u\mid x_t]=\operatorname{Cov}(r,u\mid x_t).
+$$
+
+**Step 3: substitute into Theorem 3.2.** With $\varepsilon=0$, $\mathbb E[u\mid x_t]=v_{\text{old}}$, and the paper's $\beta$ is this article's $\lambda$, so the update term of Theorem 3.2 is
+
+$$
+\frac{2}{\lambda}\,\bar r\,\big(v^+_{\text{pos}}-v_{\text{old}}\big)=\frac{2}{\lambda}\operatorname{Cov}(r,u\mid x_t),
+$$
+
+the same as the boxed formula without the $\varepsilon$ term.
+
+</details>
+
 <details class="derive"><summary>Aside: the coefficient in the paper's Eq. 3</summary>
 
-The paper's Eq. 3 writes the target as $v_{\text{old}}+\tfrac1\beta\Delta$. Differentiating the loss gives $2/\beta$, consistent with Theorem 3.2, so the $1/\beta$ looks like a typo. It does not affect anything here.
+The paper's Eq. 3 writes the target as $v_{\text{old}}+\tfrac1\beta\Delta$. Differentiating the loss (Step 6 of the Section 5.2 derivation) gives the coefficient $2/\beta$ ($2/\lambda$ in this article's notation), consistent with Theorem 3.2, so the $1/\beta$ looks like a typo. It does not affect anything here.
 
 </details>
 
 The paper uses a group-normalised reward $r=\tfrac12+\tfrac12\operatorname{clip}\!\big((r^{\text{raw}}-\text{mean})/Z,-1,1\big)$, motivated by visual rewards being continuous scores and by GRPO practice. The $\varepsilon$ term gives another reason: subtracting the group mean pins $\bar r$ near ½, which switches the self-consistency term off.
 
-An untested consequence: when a group has very few positives, the clip breaks the centring. With $G=16$ and a binary reward normalised by the group std, one positive gives $\bar r\approx0.47$, two give 0.48, and three give 0.50. At $\lambda=1$ that is $c\approx-0.06$, a mild amplification, and it happens exactly when the policy is still bad. None of the normalised runs here show it, but sparser rewards, larger groups or smaller $\lambda$ would push in that direction.
+An untested consequence: when a group has very few positives, the clip breaks the centring. With $G=16$ and a binary reward normalised by the group std, one positive gives $\bar r\approx0.47$, two give 0.48, and three give 0.50. At $\lambda=1$ that is $c\approx-0.05$, a mild amplification, and it happens exactly when the policy is still bad. None of the normalised runs here show it, but sparser rewards, larger groups or smaller $\lambda$ would push in that direction.
+
+<details class="derive"><summary>Derivation: the mean reward with sparse positives</summary>
+
+As implemented in Section 7.1, $r=\tfrac12+\tfrac12\operatorname{clip}(A/2,-1,1)$ with $A=(R-\bar R)/\operatorname{std}$, where std is the sample std dividing by $G-1$ (the PyTorch default). Suppose $k$ of the $G$ samples in a group have $R=1$, and write $f=k/G$.
+
+**Without clipping the mean reward is exactly ½.** $\sum_iA_i=0$, so $\frac1G\sum_ir_i=\tfrac12+\tfrac14\cdot\frac1G\sum_iA_i=\tfrac12$.
+
+**Clipping cuts only the positive side.** The sample std is $\operatorname{std}=\sqrt{\tfrac{G}{G-1}f(1-f)}$. A positive sample has $A/2=(1-f)/(2\operatorname{std})$, a negative one $A/2=-f/(2\operatorname{std})$. For small $f$ the former exceeds 1 and is clipped to 1; the latter has absolute value below 1 and is untouched. The mean reward becomes
+
+$$
+\bar r=\tfrac12+\tfrac12\Big[f\cdot1+(1-f)\Big(-\frac{f}{2\operatorname{std}}\Big)\Big]=\tfrac12+\tfrac12\Big[f-\frac{f(1-f)}{2\operatorname{std}}\Big].
+$$
+
+The positive advantages exactly balanced the negative ones; once part of them is cut off, the negative side dominates and $\bar r$ falls below ½.
+
+**Numbers for $G=16$.**
+
+<div class="table-scroll" role="region" aria-label="Sparse positives" tabindex="0">
+
+| $k$ | $f$ | std | positive $A/2$ (before clip) | $r$ of a negative | $\bar r$ |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.0625 | 0.250 | 1.88 | 0.438 | 0.473 |
+| 2 | 0.125 | 0.342 | 1.28 | 0.409 | 0.482 |
+| 3 | 0.1875 | 0.403 | 1.01 | 0.384 | 0.499 |
+
+</div>
+
+For example, $k=1$: $\operatorname{std}=\sqrt{\tfrac{16}{15}\times0.0625\times0.9375}=0.25$, a negative sample has $A/2=-0.0625/0.5=-0.125$ and $r=0.5-0.0625=0.4375$, the positive one has $r=1$, and $\bar r=(1+15\times0.4375)/16\approx0.473$. At $\lambda=1$, $c=2\bar r-1\approx-0.055$, the $-0.05$ in the text. With the population std (dividing by $G$) one gets $\bar r\approx0.471$ and $c\approx-0.06$; the difference does not change the conclusion.
+
+**Size and source of the bias.** A group with no positives ($k=0$) has zero std, all advantages zero and every $r=\tfrac12$, so no bias. The condition for clipping the positive side, $(1-f)/(2\operatorname{std})>1$, simplifies with the population std to $\sqrt{(1-f)/f}>2$, that is $f<0.2$; so the bias comes only from groups whose share of positives is below 20% but not zero. With the population std, $\bar r-\tfrac12=\tfrac12\big[f-\tfrac12\sqrt{f(1-f)}\big]$, which is most negative near $f\approx0.05$, at about $-0.03$, so this mechanism gives $|c|$ of at most about $0.06/\lambda$. As the pass rate falls from moderate to around $1/G$, groups with 1 to 3 positives become more common; at the same low pass rate, larger groups have fewer all-negative groups. Both put more groups in the biased range. A smaller $\lambda$ turns the same bias into a larger $|c|$.
+
+</details>
 
 ### 5.6 Why look at raw-reward NFT at all
 
@@ -393,6 +820,43 @@ So far the reward model has been equally wrong on every wrong answer. Real rewar
 * If $\rho<1-\mathrm{FN}$, the policy still ends up drawing 3s. With KL, 8s keep more probability mass than any other wrong digit.
 * If $\rho>1-\mathrm{FN}$, the ranking flips and the policy converges to 8s. FN = 0.2 with $\rho=0.9$ is enough.
 
+<details class="derive"><summary>Derivation: end points with many classes</summary>
+
+**The policy gradient.** Use the softmax parametrisation $\pi(c)=e^{\theta_c}/\sum_je^{\theta_j}$ and the objective $J=\sum_c\pi(c)\,q_c$ (for the reason in Step 1 of the Section 2 derivation). The softmax derivative is $\partial\pi(c)/\partial\theta_k=\pi(c)\big(\mathbb 1[c=k]-\pi(k)\big)$, so
+
+$$
+\frac{\partial J}{\partial\theta_k}=\sum_cq_c\,\pi(c)\big(\mathbb 1[c=k]-\pi(k)\big)=\pi(k)\,q_k-\pi(k)\sum_c\pi(c)\,q_c=\pi(k)\,(q_k-J).
+$$
+
+With two classes and $\theta_0=0$ fixed, $J=pq_1+(1-p)q_0$ and $q_1-J=(1-p)(q_1-q_0)$, so $\partial J/\partial\theta_1=p(1-p)(q_1-q_0)=\Delta\,p(1-p)$, which is Section 2 again.
+
+**The end point is the class with the largest $q$.** Gradient ascent $\dot\theta_k=\eta\,\pi(k)(q_k-J)$ has three properties.
+
+1. $J$ never decreases: $\dot J=\sum_k\frac{\partial J}{\partial\theta_k}\dot\theta_k=\eta\sum_k\big(\frac{\partial J}{\partial\theta_k}\big)^2\ge0$.
+2. For finite $\theta$ every $\pi(k)>0$, so a zero gradient needs every $q_k=J$, which is impossible unless all classes have the same $q$. So the limits of the dynamics lie at $\theta\to\infty$: the policy concentrates on some set $S$ of classes that all share one value $q_S$.
+3. Such a limit is stable only if $S$ consists of classes with the largest $q$. Suppose $q_S<q_{\max}$, the best class $c^*$ has a small probability $\delta$, and the rest of the probability is on $S$. Then $J=(1-\delta)q_S+\delta q_{\max}$, so $q_S-J=-\delta(q_{\max}-q_S)$ and $q_{\max}-J=(1-\delta)(q_{\max}-q_S)$. For any $j\in S$,
+
+$$
+\frac{d}{dt}\log\frac{\pi(c^*)}{\pi(j)}=\dot\theta_{c^*}-\dot\theta_j=\eta\big[\delta\,(q_{\max}-J)-\pi(j)\,(q_S-J)\big]=\eta\,\delta\,(q_{\max}-q_S)\big[(1-\delta)+\pi(j)\big]>0 .
+$$
+
+The ratio of $c^*$ to every class in $S$ grows, so probability leaves $S$ and the limit is unstable.
+
+So the only stable end point puts all probability on $\arg\max_cq_c$. That exact-gradient ascent from any interior starting point does converge there is proved in Mei et al. (2020) on the global convergence of softmax policy gradient.
+
+**The KL optimum.** Steps 1 and 2 of the Section 4.1 derivation never used that there are two actions, so they hold word for word for $K$ classes: $\pi^*(c)=\pi_{\text{ref}}(c)\,e^{q_c/\beta}\big/\sum_b\pi_{\text{ref}}(b)\,e^{q_b/\beta}$. The log ratio of any two classes is
+
+$$
+\log\frac{\pi^*(c)}{\pi^*(c')}=\log\frac{\pi_{\text{ref}}(c)}{\pi_{\text{ref}}(c')}+\frac{q_c-q_{c'}}{\beta}.
+$$
+
+**The 3-versus-8 example.** Here $q_3=1-\mathrm{FN}$, $q_8=\rho$, and $q=0$ for the other digits.
+
+* Without KL: the end point is the class with the largest $q$. That is 3 when $\rho<1-\mathrm{FN}$ and 8 when $\rho>1-\mathrm{FN}$. With FN = 0.2 and $\rho=0.9$, $q_8=0.9>q_3=0.8$.
+* With KL: for any other wrong digit $k$, $\log\frac{\pi^*(8)}{\pi^*(k)}=\log\frac{\pi_{\text{ref}}(8)}{\pi_{\text{ref}}(k)}+\frac{\rho}{\beta}$, so the probability ratio of 8 to $k$ is $e^{\rho/\beta}$ times its value under the reference policy. This is what "8s keep more probability mass than any other wrong digit" means.
+
+</details>
+
 <div class="key" id="r7">
 
 When the reward model ranks a wrong class above the correct one ($q_{\text{wrong}}>q_{\text{correct}}$), the policy converges to that wrong class.
@@ -400,6 +864,17 @@ When the reward model ranks a wrong class above the correct one ($q_{\text{wrong
 </div>
 
 **Sample-dependent errors.** For a generative model the "action" is an image, and the error rate is a function $\mathrm{FP}(x)$ rather than a constant. Then $\mathbb E[R\mid x]$ is no longer an affine function of the true reward, and its maximiser can differ: among wrong images, the policy can move toward the ones the reward model misjudges most. This is reward hacking. All the earlier results assume the noise is independent of $x$ given correctness, so none of them rule it out.
+
+<details class="derive"><summary>Derivation: the expected reward with sample-dependent errors</summary>
+
+Repeat the computation of Section 1 for a single sample $x$, replacing the constants FP and FN by $\mathrm{FP}(x)$ and $\mathrm{FN}(x)$:
+
+* $x$ wrong: $\mathbb E[R\mid x]=P(R=1\mid x)=\mathrm{FP}(x)$;
+* $x$ correct: $\mathbb E[R\mid x]=1-\mathrm{FN}(x)$.
+
+Together, $\mathbb E[R\mid x]=\mathrm{FP}(x)+\big(1-\mathrm{FP}(x)-\mathrm{FN}(x)\big)\,r(x)$. Both the intercept and the slope vary with $x$, so this is no longer an affine function of $r(x)$, and a constant baseline can only remove a constant, not the $x$-dependent intercept $\mathrm{FP}(x)$. Among wrong images, all differences in expected reward come from $\mathrm{FP}(x)$, so policy gradient moves probability from wrong images with small $\mathrm{FP}(x)$ to wrong images with large $\mathrm{FP}(x)$. If some wrong image has $\mathrm{FP}(x)$ above $1-\mathrm{FN}(x')$ for some correct images $x'$, the maximiser of the expected reward can even be a wrong image.
+
+</details>
 
 ## 7. MNIST experiments
 
@@ -500,18 +975,39 @@ The reason is the optimiser. Result 2's "speed times $\Delta$" assumes each step
 
 <details class="derive"><summary>Derivation: the slowdown under Adam</summary>
 
-Write the stochastic gradient as $g=\Delta\,\bar g+\xi$, where $\bar g$ is the expected gradient under clean reward and $\xi$ is zero-mean noise with variance $\sigma^2$. Adam's first and second moments are roughly $m\approx\Delta\bar g$ and $v\approx\Delta^2\bar g^2+\sigma^2$ (per coordinate), so the step is
+**Model.** For one coordinate, write the stochastic gradient as $g=\Delta\,\bar g+\xi$: $\bar g$ is the expected gradient under clean reward, noise multiplies the expected gradient by $\Delta$ (Result 2), and $\xi$ is a zero-mean random part with variance $\sigma^2$. Assume $\sigma^2$ is about the same with and without reward noise. The reason is that Flow-GRPO and normalised NFT both standardise rewards within a group: as long as the group std is non-zero, each group's advantages have the fixed sum of squares $\sum_iA_i^2=\sum_i(R_i-\bar R)^2/\operatorname{std}^2=G-1$, independent of the reward noise, so the size of the random part of the gradient barely changes.
+
+**Adam's step.** Adam keeps an exponential moving average $m$ of the gradient and $v$ of its square (per coordinate). With decay rates close to 1 (the defaults are 0.9 and 0.999), they approximate expectations:
 
 $$
-\frac{m}{\sqrt v}\approx\frac{\Delta\,\bar g}{\sqrt{\Delta^2\bar g^2+\sigma^2}}.
+m\approx\mathbb E[g]=\Delta\,\bar g,\qquad v\approx\mathbb E[g^2]=(\mathbb E[g])^2+\operatorname{Var}(g)=\Delta^2\bar g^2+\sigma^2 .
 $$
 
-* With little noise ($\sigma\ll\Delta|\bar g|$), the step is about $\operatorname{sign}(\bar g)$, independent of $\Delta$: no slowdown.
-* With a lot of noise ($\sigma\gg\Delta|\bar g|$), the step is about $\Delta\bar g/\sigma$, and the slowdown is proportional to $\Delta$ as with SGD.
+Ignoring the learning rate, the step is
 
-Real training is in between, so the slowdown is smaller than $\Delta$. Gradient clipping has a similar normalising effect when the gradient norm often exceeds the threshold.
+$$
+\frac{m}{\sqrt v}\approx\frac{\Delta\,\bar g}{\sqrt{\Delta^2\bar g^2+\sigma^2}} ,
+$$
 
-The end point is unaffected: Adam's mean dynamics stop where the expected gradient is zero, the same fixed point as SGD. So with or without KL, Adam changes how fast the end point is reached, not where it is.
+and with clean reward ($\Delta=1$) it is $\bar g/\sqrt{\bar g^2+\sigma^2}$. The relative speed is the ratio:
+
+$$
+\kappa=\frac{\Delta\,\bar g\big/\sqrt{\Delta^2\bar g^2+\sigma^2}}{\bar g\big/\sqrt{\bar g^2+\sigma^2}}=\Delta\sqrt{\frac{\bar g^2+\sigma^2}{\Delta^2\bar g^2+\sigma^2}} .
+$$
+
+**Two extremes.**
+
+* Little noise ($\sigma\ll\Delta|\bar g|$): the square root is about $\bar g^2/(\Delta^2\bar g^2)=1/\Delta^2$, so $\kappa\approx1$. The step is about $\operatorname{sign}(\bar g)$, independent of $\Delta$: no slowdown.
+* A lot of noise ($\sigma\gg|\bar g|$): the square root is about $\sigma^2/\sigma^2=1$, so $\kappa\approx\Delta$. The step is about $\Delta\bar g/\sigma$, proportional to $\Delta$ as with SGD.
+
+**In general.** For $0<\Delta\le1$, $\kappa^2=\Delta^2(\bar g^2+\sigma^2)/(\Delta^2\bar g^2+\sigma^2)$, and
+
+* $\kappa^2\le1\iff\Delta^2\bar g^2+\Delta^2\sigma^2\le\Delta^2\bar g^2+\sigma^2\iff\Delta^2\le1$, which holds;
+* $\kappa^2\ge\Delta^2\iff\bar g^2+\sigma^2\ge\Delta^2\bar g^2+\sigma^2\iff\Delta^2\le1$, which also holds.
+
+So $\Delta\le\kappa\le1$: under Adam the relative speed lies between the SGD prediction $\Delta$ and 1, and the slowdown is smaller than $\Delta$. When the gradient norm often exceeds the threshold, gradient clipping replaces the update by $g/\|g\|$, which also divides out the overall scale of the gradient, with a similar effect.
+
+**The end point is unaffected.** $m/\sqrt v=0$ if and only if $m=0$, that is, the expected gradient is zero, the same fixed point as SGD. With KL the expected gradient includes the KL term and the argument is unchanged. So with or without KL, Adam changes how fast the end point is reached, not where it is.
 
 </details>
 
@@ -599,6 +1095,18 @@ DiffusionNFT, no KL, 450 iterations, 3 seeds per configuration, same base model 
 
 To measure whether the model stayed in the unstable range long enough, sum the per-iteration amplification $\log|1-c|$ over every iteration with $c<0$. The old model moves only 10% toward the trained model each iteration (EMA 0.9), so each term is multiplied by 0.1. $\bar r$ comes from the logged mean reward.
 
+<details class="derive"><summary>Derivation: the per-iteration amplification under an EMA</summary>
+
+The recursion of Section 5.4 assumes the old model is replaced by $v^*$ after each update. In the experiments the old model is updated as $v_{\text{old}}\leftarrow0.9\,v_{\text{old}}+0.1\,v$. If the trained model reaches $v^*$ within one iteration, the old model's error becomes
+
+$$
+\varepsilon_{k+1}=0.9\,\varepsilon_k+0.1\Big[(1-c)\,\varepsilon_k-\tfrac{2}{\lambda}C\Big]=(1-0.1c)\,\varepsilon_k-\tfrac{0.2}{\lambda}C ,
+$$
+
+so the per-iteration amplification factor is $1-0.1c$. For small $|c|$, the Taylor expansion $\log(1+x)\approx x$ gives $\log(1-0.1c)\approx-0.1c$ and $0.1\log(1-c)\approx-0.1c$, which agree to first order, so each term is taken as $0.1\log|1-c|$. For example, at $\bar r=0.42$ and $\lambda=1$, $c=-0.16$: $\log1.016\approx0.0159$ and $0.1\log1.16\approx0.0148$. The index uses the second form only for simplicity; the two differ by higher-order terms.
+
+</details>
+
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/rn-mnist-amp-mobile.svg" /><img src="/figures/rn-mnist-amp.svg" alt="Scatter of the cumulative error-amplification index against the worst drop after the peak. All runs that never blank out have an index below 5 and a ratio near 1. Every run with an index of 10 or more drops sharply: main-sweep FN=0.3 runs at about 10 drop to near zero, follow-up FN=0.3 runs at 20 to 24 drop to zero, and FN=0.45 runs at 21 to 24 drop to about half." width="1000" height="560" loading="lazy" /></picture>
 <figcaption>Cumulative amplification index Σ<sub>c&lt;0</sub> 0.1·log|1−c| against the deepest drop after the peak, for every raw-reward NFT run with λ = 1 that learned some 3s. Circles: the main sweep, used to define the index. Triangles: the follow-up sweep.</figcaption>
@@ -635,6 +1143,6 @@ B and C are the decisive results. Removing the negative branch removes the colla
 ## 9. Open questions
 
 * **Blanking is not always permanent.** At FN = 0.45, or with $\lambda$ = 0.1 or 0.3, the model blanks out and then partly recovers; at $\lambda$ = 1, FN = 0.3, blank is absorbing. The theory only says the error grows while $\bar r<\tfrac12$. One guess: once nearly every sample is blank and gets $r=0$, the negative branch pushes away from blank images and back toward digits. Whether this escape succeeds seems to depend on $\lambda$ and on how much digit-shaped mass is left, and I have no model for it.
-* **How fast the collapse happens.** I predicted FN = 0.45 would collapse earlier because $\bar r$ stays below ½ longer, but the onset matched FN = 0.3. The index measures how long the unstable range lasts, not how fast the error grows inside it, and the growth rate clearly depends on more than $\bar r$.
+* **How fast the collapse happens.** I predicted FN = 0.45 would collapse earlier because $\bar r$ stays below ½ longer, but the onset matched FN = 0.3. The index measures how long the unstable range lasts, not how fast the error grows inside it; FN = 0.45 has a lower $\bar r$ yet the same onset, so the growth rate depends on more than $\bar r$.
 * **The index when $\lambda\neq1$.** Then the stable condition is $0<c<2$, and the index should count both $c<0$ and $c>2$. Computed this way it orders the onsets correctly (the iteration where the index passes 5: 20 for $\lambda$ = 0.1, 40 for 0.3, 100–110 for 1), but it does not predict severity: one $\lambda$ = 0.3 seed reached 10 and stayed healthy. It is a warning sign, not a threshold.
 * **The role of Adam** (Section 7.3) and **mild amplification of the normalised reward under sparse positives** (Section 5.5) have not been tested experimentally.
