@@ -306,7 +306,359 @@ function mountDiffSynth(root) {
   onResize(box, draw);
 }
 
-const REGISTRY = { shift: mountShift, ess: mountEss, diffsynth: mountDiffSynth };
+/* ---------- shared for widgets 4 and 5: log-SNR coordinates ---------- */
+// lambda = ln SNR = 2 ln(sd) - 2 ln(sigma_e), with sigma_e the EDM noise scale (x + sigma_e * eps).
+// flow: sigma_e = sigma / (1 - sigma); VP: sigma_e = sqrt((1 - abar) / abar).
+const DDPM = (() => { // DDPM linear beta, 1000 steps, exact cumprod; u = ln sigma_e at t = i / 1000
+  const T = [], U = [];
+  let ab = 1;
+  for (let i = 1; i <= 1000; i++) {
+    ab *= 1 - (1e-4 + ((0.02 - 1e-4) * (i - 1)) / 999);
+    T.push(i / 1000);
+    U.push(0.5 * Math.log((1 - ab) / ab));
+  }
+  return { T, U };
+})();
+function ddpmT(u) {
+  const { T, U } = DDPM;
+  if (u < U[0] || u > U[U.length - 1]) return null;
+  let lo = 0, hi = U.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (U[m] < u) lo = m; else hi = m; }
+  return T[lo] + ((u - U[lo]) / (U[hi] - U[lo])) * (T[hi] - T[lo]);
+}
+function ddpmPu(u) { // density of u = ln sigma_e when t is uniform: dt/du
+  const { U } = DDPM;
+  if (u < U[0] || u > U[U.length - 1]) return 0;
+  let lo = 0, hi = U.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (U[m] < u) lo = m; else hi = m; }
+  return 0.001 / (U[hi] - U[lo]);
+}
+// General frame with a y range and y tick labels.
+function frameXY(svg, H, [x0, x1], [y0, y1], xt, yt, xlabel) {
+  const W = Math.max(200, svg.parentElement.clientWidth);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('width', W);
+  svg.setAttribute('height', H);
+  svg.replaceChildren();
+  const m = { l: 34, r: 8, t: 10, b: xlabel ? 36 : 22 };
+  const X = (x) => m.l + ((x - x0) / (x1 - x0)) * (W - m.l - m.r);
+  const Y = (y) => m.t + (1 - (y - y0) / (y1 - y0)) * (H - m.t - m.b);
+  for (const t of yt) {
+    s('line', { x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), stroke: C.grid }, svg);
+    svgText(svg, m.l - 5, Y(t) + 4, String(t), 'tw-tick', 'end');
+  }
+  for (const t of xt) svgText(svg, X(t), H - m.b + 15, String(t), 'tw-tick', 'middle');
+  s('line', { x1: m.l, y1: H - m.b, x2: W - m.r, y2: H - m.b, stroke: C.gray }, svg);
+  if (xlabel) svgText(svg, (m.l + W - m.r) / 2, H - 5, xlabel, 'tw-axis', 'middle');
+  return { W, H, X, Y, m, x0, x1, y0, y1 };
+}
+// Polyline that breaks on non-finite or out-of-range points (in x or y).
+function lineXY(svg, F, pts, color, dash = '') {
+  let d = '', pen = false;
+  for (const [x, y] of pts) {
+    if (!isFinite(y) || y < F.y0 - 1e-9 || y > F.y1 + 1e-9 || x < F.x0 - 1e-9 || x > F.x1 + 1e-9) { pen = false; continue; }
+    d += `${pen ? 'L' : 'M'}${F.X(x).toFixed(1)},${F.Y(y).toFixed(1)}`;
+    pen = true;
+  }
+  return s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-dasharray': dash, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+}
+function segButtons(parent, label, options, value, onPick) {
+  const row = h('div', 'tw-seg', parent);
+  h('span', 'tw-label', row, label);
+  const bs = options.map(([v, text]) => {
+    const b = h('button', '', row, text);
+    b.type = 'button';
+    b.addEventListener('click', () => { set(v); onPick(v); });
+    return [v, b];
+  });
+  function set(v) { bs.forEach(([k, b]) => b.setAttribute('aria-pressed', String(k === v))); }
+  set(value);
+  return { set };
+}
+
+/* ---------- Widget 4: the same SNR written three ways ---------- */
+function mountSnr(root) {
+  let lam = 0, sd = 1;
+  root.replaceChildren();
+  const box = h('figure', 'tw', root);
+  const ctr = h('div', 'tw-controls', box);
+  slider(ctr, 'log-SNR λ', -10, 10, 0.1, lam, (v) => v.toFixed(1), (v) => { lam = v; draw(); });
+  segButtons(ctr, L('数据标准差 σ_d', 'Data std σ_d'), [[1, '1'], [0.5, '0.5']], sd, (v) => { sd = v; draw(); });
+  const imgs = h('div', 'tw-imgs', box);
+  const cvs = [
+    L('flow 输入 (1−σ)x + σε', 'Flow input (1−σ)x + σε'),
+    L('EDM 原始输入 x + σ_e ε', 'Raw EDM input x + σ_e ε'),
+    L('EDM 乘 c_in 之后', 'EDM input after c_in'),
+  ].map((cap) => {
+    const d = h('div', '', imgs);
+    const c = h('canvas', '', d);
+    c.width = c.height = 48;
+    h('div', 'tw-icap', d, cap);
+    return c;
+  });
+  const rd = h('div', 'tw-stats', box);
+  h('div', 'tw-ptitle', box, L('同一个 λ 在三种 schedule 里对应的位置', 'Where the same λ sits in three schedules'));
+  const sv = s('svg', { class: 'tw-plot', role: 'img' }, box);
+  legend(box, [
+    [C.blue, false, L('flow：横轴是 σ', 'Flow: x-axis is σ')],
+    [C.gold, true, L('VP cosine：横轴是 t', 'VP cosine: x-axis is t')],
+    [C.teal, true, L('DDPM 线性 β：横轴是 t', 'DDPM linear β: x-axis is t')],
+  ]);
+  h('figcaption', '', box, L(
+    '可交互：拖动 λ。三张图用的是同一张干净图和同一份噪声。左边 flow 的输入和右边 EDM 乘 c_in 之后的输入，只差一个整体亮度，比例见读数里的"flow ÷ 归一化"；中间 EDM 的原始输入数值很大，低 SNR 时显示会饱和。下图里，同一个 λ 在三种 schedule 里对应不同的位置；DDPM 线性 β 在 λ ≈ −10 就到头了，取不到纯噪声。',
+    'Interactive: drag λ. All three images use the same clean image and the same noise. The flow input (left) and the EDM input after c_in (right) differ only in overall brightness; the ratio is the "flow ÷ normalized" readout. The raw EDM input (middle) has large values and saturates at low SNR. Below, the same λ sits at a different position in each schedule; DDPM linear β stops at λ ≈ −10 and never reaches pure noise.'));
+
+  const G = 48, img = [], eps = [];
+  let a = 12345;
+  const rnd = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) {
+    const cx = (j - 23.5) / 24, cy = (i - 23.5) / 24, r = Math.hypot(cx, cy);
+    let v = r < 0.85 && r > 0.62 ? 1 : 0;
+    if (Math.abs(cx) < 0.28 && Math.abs(cy) < 0.28) v = 1;
+    if (Math.abs(cx + cy) < 0.08 && r < 0.62) v = 0;
+    img.push(v);
+    eps.push(Math.sqrt(-2 * Math.log(Math.max(rnd(), 1e-9))) * Math.cos(2 * Math.PI * rnd()));
+  }
+  const mu = img.reduce((p, q) => p + q, 0) / img.length;
+  const sdev = Math.sqrt(img.reduce((p, q) => p + (q - mu) ** 2, 0) / img.length);
+  for (let k = 0; k < img.length; k++) img[k] = (img[k] - mu) / sdev;
+  function paint(cv, f) {
+    const ctx = cv.getContext('2d'), im = ctx.createImageData(G, G);
+    for (let k = 0; k < G * G; k++) {
+      const g = Math.max(0, Math.min(255, 255 * (0.5 + f(k) / 5)));
+      im.data[4 * k] = im.data[4 * k + 1] = im.data[4 * k + 2] = g;
+      im.data[4 * k + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0);
+  }
+  const ts = grid(400, 0, 1);
+  function draw() {
+    const u = Math.log(sd) - lam / 2, se = Math.exp(u), sg = sigmoid(u);
+    const tc = (2 / Math.PI) * Math.atan(se), td = ddpmT(u), cin = 1 / Math.sqrt(se * se + sd * sd);
+    paint(cvs[0], (k) => (1 - sg) * sd * img[k] + sg * eps[k]);
+    paint(cvs[1], (k) => sd * img[k] + se * eps[k]);
+    paint(cvs[2], (k) => cin * (sd * img[k] + se * eps[k]));
+    const f = (x) => (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(3));
+    stats(rd, [
+      ['SNR', f(Math.exp(lam))],
+      [L('flow 的 σ', 'Flow σ'), sg.toFixed(3)],
+      [L('EDM 的 σ_e', 'EDM σ_e'), f(se)],
+      [L('cosine 的 t', 'Cosine t'), tc.toFixed(3)],
+      [L('DDPM 的 t', 'DDPM t'), td === null ? L('取不到', 'out of range') : td.toFixed(3)],
+      [L('flow ÷ 归一化', 'Flow ÷ normalized'), `${((1 - sg) * Math.sqrt(se * se + sd * sd)).toFixed(2)}×`],
+    ]);
+    const Lm = (uu) => 2 * Math.log(sd) - 2 * uu;
+    const F = frameXY(sv, 210, [0, 1], [-12, 12], [0, 0.25, 0.5, 0.75, 1], [-12, -6, 0, 6, 12], L('σ（flow）或 t（VP）', 'σ (flow) or t (VP)'));
+    s('line', { x1: F.m.l, x2: F.W - F.m.r, y1: F.Y(lam), y2: F.Y(lam), stroke: C.muted, 'stroke-dasharray': '3 3' }, sv);
+    lineXY(sv, F, ts.map((t) => [t, Lm(logit(t))]), C.blue);
+    lineXY(sv, F, ts.map((t) => [t, Lm(Math.log(Math.tan((Math.PI * t) / 2)))]), C.gold, '6 4');
+    lineXY(sv, F, DDPM.T.filter((_, i) => i % 5 === 0).map((t, i) => [t, Lm(DDPM.U[i * 5])]), C.teal, '2 3');
+    const dots = [[sg, C.blue], [tc, C.gold]];
+    if (td !== null) dots.push([td, C.teal]);
+    for (const [x, c] of dots) s('circle', { cx: F.X(x), cy: F.Y(lam), r: 4.5, fill: c, stroke: '#fff', 'stroke-width': 2 }, sv);
+    sv.setAttribute('aria-label', L(`λ = ${lam.toFixed(1)}：flow σ = ${sg.toFixed(3)}，cosine t = ${tc.toFixed(3)}`, `λ = ${lam.toFixed(1)}: flow σ = ${sg.toFixed(3)}, cosine t = ${tc.toFixed(3)}`));
+  }
+  draw();
+  onResize(box, draw);
+}
+
+/* ---------- Widget 5: when are two training setups the same training? ---------- */
+function mountEquiv(root) {
+  let sd = 1;
+  const SAMP = {
+    fmU: L('flow：σ 均匀', 'Flow: uniform σ'),
+    fmShift: L('flow：σ 均匀 + shift', 'Flow: uniform σ + shift'),
+    lnN: L('ln σ_e ~ N(m, s²)（= flow logit-normal）', 'ln σ_e ~ N(m, s²) (= flow logit-normal)'),
+    cos: L('VP cosine：t 均匀', 'VP cosine: uniform t'),
+    ddpm: L('DDPM 线性 β：t 均匀', 'DDPM linear β: uniform t'),
+  };
+  const OUT = {
+    eps: L('ε，在 ε 上算 MSE', 'ε, MSE on ε'),
+    x: L('x，在 x 上算 MSE', 'x, MSE on x'),
+    vfm: L('flow 的 v = ε − x', 'Flow v = ε − x'),
+    vvp: L('VP 的 v-prediction', 'VP v-prediction'),
+    F: L('EDM 的 F（带 λ(σ)）', 'EDM F (with λ(σ))'),
+  };
+  const COORD = {
+    fm: L('flow：(1−σ)x + σε', 'Flow: (1−σ)x + σε'),
+    vp: 'VP: √ᾱ x + √(1−ᾱ) ε',
+    edm: L('EDM：c_in (x + σ_e ε)', 'EDM: c_in (x + σ_e ε)'),
+  };
+  const DEF = { m: 0, s: 1, sh: 3, match: false };
+  const PRE = [
+    { label: L('SD3 ↔ EDM，同一个 p', 'SD3 ↔ EDM, same p'), sd: 1, A: { coord: 'fm', samp: 'lnN', out: 'vfm' }, B: { coord: 'edm', samp: 'lnN', out: 'F' } },
+    { label: L('EDM（σ_d = 1）↔ VP v-pred', 'EDM (σ_d = 1) ↔ VP v-pred'), sd: 1, A: { coord: 'edm', samp: 'lnN', m: -1.2, s: 1.2, out: 'F' }, B: { coord: 'vp', samp: 'lnN', m: -1.2, s: 1.2, out: 'vvp' } },
+    { label: L('同一个目标，换一种拆法', 'Same objective, split differently'), sd: 1, A: { coord: 'fm', samp: 'lnN', out: 'vfm' }, B: { coord: 'fm', samp: 'fmU', out: 'vfm', match: true } },
+    { label: L('flow 均匀 σ ↔ EDM 默认', 'Flow uniform σ ↔ EDM default'), sd: 0.5, A: { coord: 'fm', samp: 'fmU', out: 'vfm' }, B: { coord: 'edm', samp: 'lnN', m: -1.2, s: 1.2, out: 'F' } },
+    { label: L('cosine ↔ DDPM 线性', 'Cosine ↔ DDPM linear'), sd: 1, A: { coord: 'vp', samp: 'cos', out: 'eps' }, B: { coord: 'vp', samp: 'ddpm', out: 'eps' } },
+  ];
+  const cfg = { A: { ...DEF, ...PRE[0].A }, B: { ...DEF, ...PRE[0].B } };
+
+  root.replaceChildren();
+  const box = h('figure', 'tw', root);
+  const ctr = h('div', 'tw-controls', box);
+  const pre = presets(ctr, L('例子', 'Examples'), PRE, (o) => {
+    sd = o.sd; sdSeg.set(sd);
+    cfg.A = { ...DEF, ...o.A }; cfg.B = { ...DEF, ...o.B };
+    buildCards(); draw();
+  });
+  const sdSeg = segButtons(ctr, L('数据标准差 σ_d', 'Data std σ_d'), [[1, '1'], [0.5, '0.5']], sd, (v) => { sd = v; pre.clear(); draw(); });
+  const cards = h('div', 'tw-cfgs', box);
+  legend(box, [[C.blue, false, L('配置 A', 'Setup A')], [C.gold, true, L('配置 B', 'Setup B')]]);
+  const panels = h('div', 'tw-panels', box);
+  const p1 = h('div', 'tw-panel', panels);
+  h('div', 'tw-ptitle', p1, L('采样密度 p(λ)', 'Sampling density p(λ)'));
+  const svP = s('svg', { class: 'tw-plot', role: 'img' }, p1);
+  const p2 = h('div', 'tw-panel', panels);
+  h('div', 'tw-ptitle', p2, L('log₁₀(p·w)，相对 ε-MSE，上下平移对齐', 'log₁₀(p·w) vs ε-MSE, shifted to align'));
+  const svQ = s('svg', { class: 'tw-plot', role: 'img' }, p2);
+  h('div', 'tw-ptitle', box, L('预处理，换算到 EDM 坐标 z = x + σ_e ε', 'Preconditioning in EDM coordinates z = x + σ_e ε'));
+  const p3 = h('div', 'tw-panels3', box);
+  const svC = [L('网络输入的标准差', 'Std of network input'), 'c_skip', '|c_out|'].map((t) => {
+    const d = h('div', 'tw-panel', p3);
+    h('div', 'tw-ptitle', d, t);
+    return s('svg', { class: 'tw-plot', role: 'img', 'aria-label': t }, d);
+  });
+  const badges = h('div', 'tw-badges', box);
+  const verdict = h('div', 'tw-verdict', box);
+  h('figcaption', '', box, L(
+    '可交互：A、B 各选一套"网络输入的写法、噪声水平怎么抽、网络输出什么"，图把它们都换算到 log-SNR λ 上。右上图里两条曲线重合（允许上下平移）就说明目标函数相同；左上图重合说明采样相同；下面三张小图重合说明预处理相同。勾选 B 的"重要性权重"会让 B 的目标强行等于 A，这时目标相同但梯度噪声不同，见第 5 节。',
+    'Interactive: for A and B, pick how the network input is written, how noise levels are drawn, and what the network outputs. Everything is converted to log-SNR λ. If the two curves on the top right overlap (up to a vertical shift), the objectives are the same; overlap on the top left means the same sampling; overlap in the three small plots means the same preconditioning. Ticking B\'s "importance weight" forces B\'s objective to equal A\'s; the objective is then the same but the gradient noise is not (Section 5).'));
+
+  function sel(parent, label, options, value, onChange) {
+    const lab = h('label', 'tw-field', parent);
+    h('span', 'tw-label', lab, label);
+    const se = h('select', '', lab);
+    for (const [k, t] of Object.entries(options)) { const o = h('option', '', se, t); o.value = k; if (k === value) o.selected = true; }
+    se.addEventListener('change', () => onChange(se.value));
+  }
+  function buildCards() {
+    cards.replaceChildren();
+    for (const n of ['A', 'B']) {
+      const c = cfg[n];
+      const card = h('div', 'tw-cfg', cards);
+      card.style.borderTopColor = n === 'A' ? C.blue : C.gold;
+      h('div', 'tw-ptitle', card, L(`配置 ${n}`, `Setup ${n}`));
+      const ch = (k) => (v) => { c[k] = v; pre.clear(); buildCards(); draw(); };
+      sel(card, L('网络输入', 'Network input'), COORD, c.coord, ch('coord'));
+      sel(card, L('噪声水平怎么抽', 'How noise is drawn'), SAMP, c.samp, ch('samp'));
+      if (c.samp === 'lnN') {
+        slider(card, 'm', -2, 2, 0.1, c.m, (v) => v.toFixed(1), (v) => { c.m = v; pre.clear(); draw(); });
+        slider(card, 's', 0.4, 2.5, 0.1, c.s, (v) => v.toFixed(1), (v) => { c.s = v; pre.clear(); draw(); });
+      }
+      if (c.samp === 'fmShift') slider(card, 'shift', 1, 10, 0.5, c.sh, (v) => v.toFixed(1), (v) => { c.sh = v; pre.clear(); draw(); });
+      sel(card, L('网络输出和 loss', 'Output and loss'), OUT, c.out, ch('out'));
+      if (n === 'B') {
+        const lab = h('label', 'tw-check', card);
+        const cb = h('input', '', lab);
+        cb.type = 'checkbox'; cb.checked = c.match;
+        cb.addEventListener('change', () => { c.match = cb.checked; pre.clear(); draw(); });
+        h('span', '', lab, L('再乘重要性权重，让目标等于 A', 'Multiply by an importance weight so the objective equals A\'s'));
+      }
+    }
+  }
+
+  const DL = 0.02, LG = Array.from({ length: 1601 }, (_, i) => -16 + i * DL);
+  const pOf = (c, lam) => {
+    const u = Math.log(sd) - lam / 2;
+    switch (c.samp) {
+      case 'fmU': { const q = sigmoid(u); return 0.5 * q * (1 - q); }
+      case 'fmShift': { const q = sigmoid(u - Math.log(c.sh)); return 0.5 * q * (1 - q); }
+      case 'lnN': return 0.5 * npdf(u, c.m, c.s);
+      case 'cos': return 0.5 / (Math.PI * Math.cosh(u));
+      default: return 0.5 * ddpmPu(u);
+    }
+  };
+  const wOf = (o, se) => ({ eps: 1, x: se * se, vfm: (1 + se) ** 2, vvp: 1 + se * se, F: 1 + (se * se) / (sd * sd) })[o];
+  function prec(c, se) {
+    const cin = c.coord === 'fm' ? 1 / (1 + se) : c.coord === 'vp' ? 1 / Math.sqrt(1 + se * se) : 1 / Math.sqrt(se * se + sd * sd);
+    const [k, o] = {
+      eps: [1, se], x: [0, 1], vfm: [1 / (1 + se), se / (1 + se)], vvp: [1 / (1 + se * se), se / Math.sqrt(1 + se * se)],
+      F: [(sd * sd) / (se * se + sd * sd), (se * sd) / Math.sqrt(se * se + sd * sd)],
+    }[c.out];
+    return [cin * Math.sqrt(se * se + sd * sd), k, o];
+  }
+
+  function draw() {
+    const norm = (a) => { const z = a.reduce((p, q) => p + q, 0) * DL; return a.map((v) => v / z); };
+    const pA = norm(LG.map((l) => pOf(cfg.A, l))), pB = norm(LG.map((l) => pOf(cfg.B, l)));
+    const ses = LG.map((l) => Math.exp(Math.log(sd) - l / 2));
+    const wA = ses.map((x) => wOf(cfg.A.out, x));
+    const wB = cfg.B.match ? LG.map((_, i) => (pB[i] > 1e-12 ? (pA[i] * wA[i]) / pB[i] : 0)) : ses.map((x) => wOf(cfg.B.out, x));
+    const qA = pA.map((p, i) => p * wA[i]), qB = pB.map((p, i) => p * wB[i]);
+    const pmax = Math.max(...pA, ...pB), R = LG.map((_, i) => pA[i] + pB[i] > 1e-4 * pmax);
+    const pSame = 0.5 * pA.reduce((acc, p, i) => acc + Math.abs(p - pB[i]), 0) * DL < 0.01;
+    // equal up to a constant factor, on the region where either setup samples
+    function sameShape(fa, fb) {
+      let only = 0, tot = 0, sw = 0, s1 = 0, s2 = 0;
+      for (let i = 0; i < LG.length; i++) {
+        if (!R[i]) continue;
+        const m = pA[i] + pB[i];
+        tot += m;
+        if (!(fa[i] > 0) || !(fb[i] > 0)) { only += m; continue; }
+        const d = Math.log(fa[i]) - Math.log(fb[i]);
+        sw += m; s1 += m * d; s2 += m * d * d;
+      }
+      if (only / tot > 0.002) return false;
+      const mu = s1 / sw;
+      return Math.sqrt(Math.max(0, s2 / sw - mu * mu)) < 0.01;
+    }
+    const wSame = sameShape(wA, wB), qSame = sameShape(qA, qB);
+    const PA = [], PB = [];
+    let pd = 0;
+    for (let i = 0; i < LG.length; i += 3) {
+      if (!R[i]) continue;
+      const a = prec(cfg.A, ses[i]), b = prec(cfg.B, ses[i]);
+      PA.push([LG[i], a]); PB.push([LG[i], b]);
+      for (let j = 0; j < 3; j++) pd = Math.max(pd, Math.abs(a[j] - b[j]));
+    }
+    const cSame = pd < 0.01;
+
+    const vis = (i) => Math.abs(LG[i]) <= 12;
+    const ymax = Math.max(0.05, ...pA.filter((_, i) => vis(i)), ...pB.filter((_, i) => vis(i))) * 1.1;
+    const pts = (arr) => LG.map((l, i) => [l, arr[i]]).filter((_, i) => i % 2 === 0);
+    const yt = ymax > 0.3 ? [0, 0.2, 0.4] : ymax > 0.15 ? [0, 0.1, 0.2] : [0, 0.05, 0.1];
+    const FP = frameXY(svP, 190, [-12, 12], [0, ymax], [-12, -6, 0, 6, 12], yt.filter((t) => t <= ymax), 'λ');
+    lineXY(svP, FP, pts(pA), C.blue);
+    lineXY(svP, FP, pts(pB), C.gold, '6 4');
+    const lq = (q) => {
+      const v = q.map((x, i) => (R[i] && x > 0 ? Math.log10(x) : NaN));
+      let sum = 0, n = 0;
+      v.forEach((x, i) => { if (isFinite(x) && Math.abs(LG[i]) < 4) { sum += x; n++; } });
+      const mu = n ? sum / n : 0;
+      return v.map((x) => x - mu);
+    };
+    const FQ = frameXY(svQ, 190, [-12, 12], [-4, 4], [-12, -6, 0, 6, 12], [-4, -2, 0, 2, 4], 'λ');
+    lineXY(svQ, FQ, pts(lq(qA)), C.blue);
+    lineXY(svQ, FQ, pts(lq(qB)), C.gold, '6 4');
+    [[0, [0, 1.6], [0, 0.5, 1, 1.5]], [1, [0, 1.05], [0, 0.5, 1]], [2, [0, 1.05], [0, 0.5, 1]]].forEach(([j, yr, ytk], k) => {
+      const F = frameXY(svC[k], 140, [-12, 12], yr, [-10, 0, 10], ytk, '');
+      const cut = (P) => P.map(([l, v]) => [l, Math.min(v[j], yr[1])]);
+      lineXY(svC[k], F, cut(PA), C.blue);
+      lineXY(svC[k], F, cut(PB), C.gold, '6 4');
+    });
+
+    const bd = (ok, t) => { const e = h('span', `tw-badge ${ok ? 'ok' : 'no'}`); e.textContent = `${t}：${ok ? L('相同', 'same') : L('不同', 'different')}`; return e; };
+    badges.replaceChildren(bd(pSame, L('采样 p', 'Sampling p')), bd(wSame, L('权重 w', 'Weight w')), bd(qSame, L('目标 p·w', 'Objective p·w')), bd(cSame, L('预处理', 'Preconditioning')));
+    let v;
+    if (pSame && wSame && cSame) v = L('同一个训练。采样、权重、网络的输入和输出尺度都相同，每一步的梯度分布也相同，只是坐标和名字不同。', 'The same training. Sampling, weights, and the scales of network input and output all match, so every step has the same gradient distribution. Only the coordinates and names differ.');
+    else if (pSame && wSame) v = L('目标函数和梯度噪声都相同，只有网络的输入、输出尺度不同。网络足够大时学到同一个解，但优化的难易会不同。', 'Same objective and same gradient noise; only the scales of network input and output differ. A large enough network learns the same solution, but optimization is easier or harder.');
+    else if (qSame) {
+      const ess = 1 / (pA.reduce((acc, p, i) => acc + (pB[i] > 1e-12 ? (p * p) / pB[i] : p > 1e-9 ? Infinity : 0), 0) * DL);
+      const e = isFinite(ess) ? f2(ess) : '0';
+      v = L(`目标函数相同（右上两条曲线重合），但样本按不同的分布抽，梯度噪声不同。B 相对 A 的 ESS ≈ ${e}：B 一批 N 个样本，约等于 A 的 ${e}N 个。`, `Same objective (the top-right curves overlap), but samples come from different distributions, so the gradient noise differs. ESS of B relative to A ≈ ${e}: a batch of N samples in B is worth about ${e}N in A.`)
+        + (cSame ? '' : L('预处理也不同，优化难易还会再有差别。', ' The preconditioning also differs, which changes optimization further.'));
+    } else v = L('目标函数不同：p·w 的形状不一样，两边侧重的噪声水平不同，训练出的模型一般也不同。', 'Different objectives: p·w has a different shape, so the two emphasize different noise levels and generally train different models.');
+    verdict.textContent = v;
+    svP.setAttribute('aria-label', v);
+    svQ.setAttribute('aria-label', v);
+  }
+  buildCards();
+  draw();
+  onResize(box, draw);
+}
+
+const REGISTRY = { shift: mountShift, ess: mountEss, diffsynth: mountDiffSynth, snr: mountSnr, equiv: mountEquiv };
 document.querySelectorAll('.tw-mount[data-widget]').forEach((root) => {
   try { REGISTRY[root.dataset.widget]?.(root); } catch (e) { console.error(e); }
 });

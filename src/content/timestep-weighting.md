@@ -101,7 +101,9 @@ So if the objective is the same, where do the two forms differ? In how much the 
 
 ## 2. Weights hidden in what the network outputs
 
-This section asks: is the loss weight written in the code the weight that actually takes effect? Not necessarily, because what the network predicts also brings in a weight.
+This section asks two questions. First, is the loss weight written in the code the weight that actually takes effect? Not necessarily, because what the network predicts also brings in a weight (Section 2.1). Second, EDM, flow matching and DDPM each write the noise level their own way; when are they actually the same training (Section 2.2)?
+
+### 2.1 Computing the error on a different quantity adds a weight
 
 A network can predict the noise $\epsilon$, the clean image $x$, or the velocity $v$. Knowing one of them plus the current input $x_\sigma$, you can compute the other two. If the network outputs $\hat v$, then
 
@@ -208,6 +210,127 @@ By the first derivation above, $\|\hat x_0-x_0\|^2=\sigma^2\|\hat v-v\|^2=\dfrac
 Computing the MSE on a different quantity multiplies it by a weight that depends on $\sigma$: the error on x = the error on v × $\sigma^2$, and the error on ε = the error on v × $(1-\sigma)^2$. Before reading a weight in code, convert the loss to one quantity (v, say), then see what weight it really applies. Otherwise it is easy to mistake a plain conversion for a design choice, or to miss a real weight hidden in the conversion.
 
 </div>
+
+### 2.2 In terms of signal-to-noise ratio: when EDM, flow and DDPM are the same training
+
+Section 2.1 compared everything at the same σ. But different codebases do not even define "noise level" the same way. Flow uses $\sigma\in[0,1]$. EDM uses a noise scale $\sigma_e\in(0,\infty)$ and adds noise as $x+\sigma_e\epsilon$. DDPM uses a discrete step $t$ and looks up a table of $\bar\alpha_t$. To compare them, we first need a shared coordinate. The natural choice is the signal-to-noise ratio (SNR): the variance of the signal in the input divided by the variance of the noise. Writing $\sigma_d$ for the standard deviation of the data, the SNRs of the three ways of adding noise are
+
+$$
+\text{flow: }\ \frac{(1-\sigma)^2\sigma_d^2}{\sigma^2},\qquad
+\text{EDM: }\ \frac{\sigma_d^2}{\sigma_e^2},\qquad
+\text{VP (DDPM): }\ \frac{\bar\alpha\,\sigma_d^2}{1-\bar\alpha}.
+$$
+
+Below we use its logarithm $\lambda=\ln\text{SNR}$, called the log-SNR. A larger λ means a cleaner input; a smaller λ means closer to pure noise.
+
+Two inputs with the same SNR carry exactly the same content and differ only by an overall scale. For example, divide the flow input by $1-\sigma$:
+
+$$
+\frac{(1-\sigma)\,x+\sigma\,\epsilon}{1-\sigma}=x+\frac{\sigma}{1-\sigma}\,\epsilon ,
+$$
+
+The right side is the EDM form with $\sigma_e=\sigma/(1-\sigma)$. This is the same conversion used for Cosmos in Section 2.1. Dividing the VP input by $\sqrt{\bar\alpha}$ also gives the EDM form. Networks usually rescale their input to a similar size first (in EDM this factor is called $c_{in}$), which absorbs the overall scale. So the choice of how to write the noising does not by itself affect training. What does affect it is the value, at each λ, of the four things described below.
+
+The same conversion also gives $\ln\sigma_e=\ln\sigma-\ln(1-\sigma)=\operatorname{logit}\sigma$. So SD3 drawing σ from logit-normal$(m,s)$ and EDM drawing $\sigma_e$ with $\ln\sigma_e\sim\mathcal N(m,s^2)$ are the same distribution, down to the parameters.
+
+One more point is easy to miss: **"draw t uniformly" means nothing until you fix the schedule.** With t uniform, the density that lands on λ is
+
+$$
+p(\lambda)=\frac{1}{|d\lambda/dt|},
+$$
+
+so the flatter the schedule curve, the more samples land there. Fixing a noise schedule and drawing t uniformly therefore amounts to choosing a $p(\lambda)$. Flow with uniform σ, VP's cosine schedule and DDPM's linear β give three different $p(\lambda)$.
+
+<details class="derive"><summary>Derivation: the SNR of each way of adding noise, logit-normal versus log-normal, and the density that uniform sampling puts on λ</summary>
+
+**Step 1: SNR.** Write each input as $a\,x+b\,\epsilon$. Each dimension of $x$ has variance $\sigma_d^2$, each dimension of $\epsilon$ has variance 1, and the two are independent. The signal part $a\,x$ has variance $a^2\sigma_d^2$ and the noise part $b\,\epsilon$ has variance $b^2$, so $\text{SNR}=a^2\sigma_d^2/b^2$. The three forms are: flow $a=1-\sigma,\ b=\sigma$; EDM $a=1,\ b=\sigma_e$; VP $a=\sqrt{\bar\alpha},\ b=\sqrt{1-\bar\alpha}$. Substituting gives the three expressions in the text.
+
+**Step 2: convert everything to $\sigma_e$.** Multiplying the input by a positive number multiplies both $a$ and $b$ by it, so the SNR is unchanged. Dividing the flow input by $1-\sigma$ gives $x+\frac{\sigma}{1-\sigma}\epsilon$, so $\sigma_e=\frac{\sigma}{1-\sigma}$. Dividing the VP input by $\sqrt{\bar\alpha}$ gives $x+\sqrt{\frac{1-\bar\alpha}{\bar\alpha}}\,\epsilon$, so $\sigma_e=\sqrt{(1-\bar\alpha)/\bar\alpha}$. In all three forms the SNR equals $\sigma_d^2/\sigma_e^2$, hence
+
+$$
+\lambda=\ln\frac{\sigma_d^2}{\sigma_e^2}=2\ln\sigma_d-2\ln\sigma_e .
+$$
+
+**Step 3: logit-normal is log-normal.** From $\sigma_e=\sigma/(1-\sigma)$, take logs: $\ln\sigma_e=\ln\sigma-\ln(1-\sigma)=\operatorname{logit}\sigma$. If $\operatorname{logit}\sigma\sim\mathcal N(m,s^2)$, then $\ln\sigma_e$ is the same random variable and also follows $\mathcal N(m,s^2)$. By Step 2, $\lambda=2\ln\sigma_d-2\ln\sigma_e\sim\mathcal N(2\ln\sigma_d-2m,\ 4s^2)$.
+
+**Step 4: the density of λ when t is uniform.** λ is a monotone function of t. The probability that t falls in a small interval $dt$ is $1\cdot|dt|$ (the uniform density is 1), and then λ falls in the corresponding small interval $d\lambda$ with the same probability: $p(\lambda)\,|d\lambda|=|dt|$. So $p(\lambda)=|dt/d\lambda|=1/|d\lambda/dt|$.
+
+**Step 5: three examples.**
+
+- Flow, σ uniform: $\lambda=2\ln\sigma_d-2\operatorname{logit}\sigma$. Since $\frac{d}{d\sigma}\operatorname{logit}\sigma=\frac{1}{\sigma}+\frac{1}{1-\sigma}=\frac{1}{\sigma(1-\sigma)}$, we get $|d\lambda/d\sigma|=\frac{2}{\sigma(1-\sigma)}$ and $p(\lambda)=\frac{\sigma(1-\sigma)}{2}$. It peaks at $\sigma=0.5$ with value $1/8$.
+- VP cosine, t uniform: $\bar\alpha=\cos^2(\pi t/2)$ (ignoring the small offset in the original), so $\sigma_e=\tan(\pi t/2)$ and $\lambda=2\ln\sigma_d-2\ln\tan(\pi t/2)$. Differentiating: $\frac{d}{dt}\ln\tan\frac{\pi t}{2}=\frac{\pi}{2}\cdot\frac{1}{\sin(\pi t/2)\cos(\pi t/2)}=\frac{\pi}{\sin(\pi t)}$, where the last step uses $2\sin\theta\cos\theta=\sin2\theta$. So $p(\lambda)=\frac{\sin(\pi t)}{2\pi}$, with maximum $\frac{1}{2\pi}\approx0.16$, more concentrated in the middle than flow's 0.125.
+- DDPM linear β (1000 steps, $\beta$ rising linearly from $10^{-4}$ to 0.02): at the last step $\bar\alpha_T=\prod_i(1-\beta_i)\approx4.0\times10^{-5}$. With $\sigma_d=1$, $\lambda_{\min}=\ln\frac{\bar\alpha_T}{1-\bar\alpha_T}\approx-10.1$. It never trains at pure noise (λ = −∞), yet inference starts from pure noise.
+
+</details>
+
+<div class="tw-mount" data-widget="snr"></div>
+
+So when are two training setups the same training? The following four things, as functions of λ, must all match:
+
+1. **Sampling density $p(\lambda)$**: how often each noise level is drawn.
+2. **Weight $w(\lambda)$**: up to a constant factor, because with Adam, multiplying the whole loss by a constant barely affects training (Section 5.3). The weight must include the part hidden in the output form, as in Section 2.1, so first convert every loss to the same quantity. Below, everything is converted to the MSE on ε.
+3. **Preconditioning**: what the network input is multiplied by ($c_{in}$), and how the network output is combined into an estimate of the clean image, $\hat x=c_{skip}\,z+c_{out}\,F$. Section 3 covers EDM's coefficients in detail.
+4. **Time conditioning**: whether the network is fed σ, t or $\ln\sigma_e/4$. Each is a one-to-one function of λ, so a large enough network does not care; but the time embedding resolves different ranges differently, so strictly speaking this must match too.
+
+The first two together determine the objective, and only the product $p\cdot w$ matters ([Result 1](#r1)). With the same $p\cdot w$ split differently, the objective is the same and only the gradient noise differs (Section 5). The last two do not change the optimum, but they change how hard the optimization is.
+
+Converted to the MSE on ε, the weights of common losses are:
+
+| Network output and loss | Weight relative to ε-MSE |
+|---|---|
+| ε, MSE on ε | $1$ |
+| x, MSE on x | $\sigma_e^2$ |
+| Flow's v = ε − x | $(1+\sigma_e)^2$ |
+| VP's v-prediction | $1+\sigma_e^2$ |
+| EDM's F (with $\lambda(\sigma)$) | $1+\sigma_e^2/\sigma_d^2$ |
+
+One example of "exactly the same" is EDM with $\sigma_d=1$ and VP's v-prediction. Both have weight $1+\sigma_e^2$, and the three preconditioning coefficients match term by term, so with the same $p(\lambda)$ they are the same training. Conversely, SD3 and EDM, even with the same $p(\lambda)$, differ in weight ($(1+\sigma_e)^2$ versus $1+\sigma_e^2$) and in preconditioning, so they are not the same training.
+
+<details class="derive"><summary>Derivation: converting each loss to ε-MSE, and why EDM (σ_d = 1) equals VP's v-prediction</summary>
+
+Everything below is in EDM's coordinates $z=x+\sigma_e\epsilon$. Any network output can be converted into a pair $(\hat x,\hat\epsilon)$ with $z=\hat x+\sigma_e\hat\epsilon$.
+
+**Step 1: x.** The true values also satisfy $z=x+\sigma_e\epsilon$. Subtracting, $z$ cancels: $0=(\hat x-x)+\sigma_e(\hat\epsilon-\epsilon)$, i.e. $\hat x-x=-\sigma_e(\hat\epsilon-\epsilon)$. Squaring gives $\|\hat x-x\|^2=\sigma_e^2\,\|\hat\epsilon-\epsilon\|^2$.
+
+**Step 2: flow's v.** Section 2.1 showed $\|\hat\epsilon-\epsilon\|^2=(1-\sigma)^2\|\hat v-v\|^2$. From $\sigma=\frac{\sigma_e}{1+\sigma_e}$ we get $1-\sigma=\frac{1}{1+\sigma_e}$; substituting and rearranging: $\|\hat v-v\|^2=(1+\sigma_e)^2\,\|\hat\epsilon-\epsilon\|^2$.
+
+**Step 3: VP's v.** VP's target is $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x$, and the prediction $\hat v$ is defined by the same formula, so
+
+$$
+\hat v-v=\sqrt{\bar\alpha}\,(\hat\epsilon-\epsilon)-\sqrt{1-\bar\alpha}\,(\hat x-x).
+$$
+
+By Step 1, $\hat x-x=-\sigma_e(\hat\epsilon-\epsilon)$, and $\sigma_e=\sqrt{(1-\bar\alpha)/\bar\alpha}$. Substituting:
+
+$$
+\hat v-v=\Big(\sqrt{\bar\alpha}+\frac{1-\bar\alpha}{\sqrt{\bar\alpha}}\Big)(\hat\epsilon-\epsilon)=\frac{\bar\alpha+(1-\bar\alpha)}{\sqrt{\bar\alpha}}\,(\hat\epsilon-\epsilon)=\frac{1}{\sqrt{\bar\alpha}}\,(\hat\epsilon-\epsilon).
+$$
+
+Also $\sigma_e^2=\frac{1-\bar\alpha}{\bar\alpha}=\frac{1}{\bar\alpha}-1$, so $\frac{1}{\bar\alpha}=1+\sigma_e^2$ and $\|\hat v-v\|^2=(1+\sigma_e^2)\,\|\hat\epsilon-\epsilon\|^2$.
+
+**Step 4: EDM's F.** EDM writes $\hat x=c_{skip}z+c_{out}F$, and the training target $F$ is defined so that this holds for the true $x$. Subtracting gives $\hat x-x=c_{out}(\hat F-F)$. EDM's weight is $\lambda(\sigma)=1/c_{out}^2$, so its loss is
+
+$$
+\lambda(\sigma)\,\|\hat x-x\|^2=\|\hat F-F\|^2=\frac{\|\hat x-x\|^2}{c_{out}^2}.
+$$
+
+Substituting $c_{out}^2=\frac{\sigma_e^2\sigma_d^2}{\sigma_e^2+\sigma_d^2}$ and Step 1: $\|\hat F-F\|^2=\frac{\sigma_e^2+\sigma_d^2}{\sigma_e^2\sigma_d^2}\cdot\sigma_e^2\|\hat\epsilon-\epsilon\|^2=\Big(1+\frac{\sigma_e^2}{\sigma_d^2}\Big)\|\hat\epsilon-\epsilon\|^2$.
+
+**Step 5: preconditioning of VP v-prediction.** VP's input is $x_t=\sqrt{\bar\alpha}\,x+\sqrt{1-\bar\alpha}\,\epsilon=\sqrt{\bar\alpha}\,z$, so $c_{in}=\sqrt{\bar\alpha}=\frac{1}{\sqrt{1+\sigma_e^2}}$. The CogVideoX derivation in Section 2.1 gives $\hat x=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v=\bar\alpha\,z-\sqrt{1-\bar\alpha}\,\hat v$, so
+
+$$
+c_{skip}=\bar\alpha=\frac{1}{1+\sigma_e^2},\qquad c_{out}=-\sqrt{1-\bar\alpha}=-\frac{\sigma_e}{\sqrt{1+\sigma_e^2}} .
+$$
+
+**Step 6: compare with EDM.** EDM's three coefficients are $c_{in}=\frac{1}{\sqrt{\sigma_e^2+\sigma_d^2}}$, $c_{skip}=\frac{\sigma_d^2}{\sigma_e^2+\sigma_d^2}$ and $c_{out}=\frac{\sigma_e\sigma_d}{\sqrt{\sigma_e^2+\sigma_d^2}}$. With $\sigma_d=1$ they become $\frac{1}{\sqrt{1+\sigma_e^2}}$, $\frac{1}{1+\sigma_e^2}$ and $\frac{\sigma_e}{\sqrt{1+\sigma_e^2}}$, which differ from Step 5 only in the sign of $c_{out}$. The sign just means the network learns $F=-\hat v$; the set of functions it can represent is identical. As for weights, Steps 3 and 4 both give $1+\sigma_e^2$ when $\sigma_d=1$. So with the same sampling distribution, the two are the same training. When $\sigma_d\ne1$, EDM's coefficients and weight change with $\sigma_d$ while VP v-prediction's do not, and the two are no longer the same.
+
+**Step 7: compare SD3 with EDM.** The flow input is $x_\sigma=(1-\sigma)z$, so $c_{in}=1-\sigma=\frac{1}{1+\sigma_e}$. From $\hat x=x_\sigma-\sigma\hat v=(1-\sigma)z-\sigma\hat v$ we get $c_{skip}=\frac{1}{1+\sigma_e}$ and $c_{out}=-\frac{\sigma_e}{1+\sigma_e}$. These three coefficients differ from EDM's, and the weights $(1+\sigma_e)^2$ and $1+\sigma_e^2$ also differ, by exactly a factor of 2 at $\sigma_e=1$.
+
+</details>
+
+Try combining two setups yourself in the figure below.
+
+<div class="tw-mount" data-widget="equiv"></div>
 
 ## 3. What weights are good for: making the loss the same size at every noise level
 

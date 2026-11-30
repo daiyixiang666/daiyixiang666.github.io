@@ -101,7 +101,9 @@ $Z$ 就是权重的平均值，它只影响梯度的整体大小。比如权重�
 
 ## 2. 网络的输出形式里藏着权重
 
-这一节回答一个问题：代码里写的 loss 权重，就是实际起作用的权重吗？不一定，因为网络预测什么，也会带来权重。
+这一节回答两个问题。第一，代码里写的 loss 权重，就是实际起作用的权重吗？不一定，因为网络预测什么，也会带来权重（2.1 节）。第二，EDM、flow matching、DDPM 各用一套写法表示噪声水平，它们什么时候其实是同一个训练（2.2 节）？
+
+### 2.1 换一个量算误差，就多一个权重
 
 网络可以预测噪声 $\epsilon$、干净图 $x$ 或速度 $v$。知道其中一个，再加上当前输入 $x_\sigma$，就能算出另外两个。如果网络输出 $\hat v$，那么
 
@@ -208,6 +210,127 @@ $$
 在不同的量上算 MSE，等于乘了一个随 $\sigma$ 变化的权重：x 上的误差 = v 上的误差 × $\sigma^2$，ε 上的误差 = v 上的误差 × $(1-\sigma)^2$。读代码里的权重之前，先把 loss 都换算到同一个量上（比如 v），再看它到底加了什么权重。不然容易把单纯的换算当成设计，或者漏掉藏在换算里的真实权重。
 
 </div>
+
+### 2.2 换到信噪比上看：EDM、flow 和 DDPM 什么时候是同一个训练
+
+2.1 节都是在同一个 σ 上比较。可是不同的代码库，连"噪声水平"都定义得不一样：flow 用 $\sigma\in[0,1]$；EDM 用噪声尺度 $\sigma_e\in(0,\infty)$，加噪写成 $x+\sigma_e\epsilon$；DDPM 用离散的步数 $t$，再查一张 $\bar\alpha_t$ 表。要比较它们，得先换到一个共用的坐标上。最自然的选择是信噪比（SNR），即输入里信号的方差除以噪声的方差。记数据的标准差为 $\sigma_d$，三种加噪方式的 SNR 分别是
+
+$$
+\text{flow：}\ \frac{(1-\sigma)^2\sigma_d^2}{\sigma^2},\qquad
+\text{EDM：}\ \frac{\sigma_d^2}{\sigma_e^2},\qquad
+\text{VP（DDPM）：}\ \frac{\bar\alpha\,\sigma_d^2}{1-\bar\alpha}.
+$$
+
+下文用它的对数 $\lambda=\ln\text{SNR}$，叫 log-SNR。λ 越大，输入越干净；λ 越小，越接近纯噪声。
+
+SNR 相同的两个输入，内容完全一样，只差一个整体缩放。比如把 flow 的输入除以 $1-\sigma$：
+
+$$
+\frac{(1-\sigma)\,x+\sigma\,\epsilon}{1-\sigma}=x+\frac{\sigma}{1-\sigma}\,\epsilon ,
+$$
+
+右边就是 EDM 的写法，其中 $\sigma_e=\sigma/(1-\sigma)$。2.1 节讲 Cosmos 时用的就是这个换算。VP 的输入除以 $\sqrt{\bar\alpha}$ 也会变成 EDM 的写法。网络通常会先把输入缩放到差不多的大小（EDM 里这个系数叫 $c_{in}$），这个整体缩放就被吸收掉了。所以选哪套写法加噪，本身不影响训练。影响训练的，是后面要讲的四样东西在 λ 上各取什么值。
+
+从这个换算还能直接得到 $\ln\sigma_e=\ln\sigma-\ln(1-\sigma)=\operatorname{logit}\sigma$。所以 SD3 用 logit-normal$(m,s)$ 抽 σ，和 EDM 用 $\ln\sigma_e\sim\mathcal N(m,s^2)$ 抽 $\sigma_e$，是同一个分布，连参数都一样。
+
+还有一点容易忽略：**"均匀抽 t"只有配上 schedule 才有意义。** t 均匀时，落在 λ 上的密度是
+
+$$
+p(\lambda)=\frac{1}{|d\lambda/dt|},
+$$
+
+也就是 schedule 曲线越平的地方，抽到的越多。所以选定一个 noise schedule 再均匀抽 t，就等于选了一个 $p(\lambda)$。flow 的均匀 σ、VP 的 cosine schedule、DDPM 的线性 β，对应的是三个不同的 $p(\lambda)$。
+
+<details class="derive"><summary>推导：三种加噪方式的 SNR、logit-normal 与对数正态，以及均匀抽样落到 λ 上的密度</summary>
+
+**第 1 步：SNR。** 输入都写成 $a\,x+b\,\epsilon$，$x$ 的每一维方差是 $\sigma_d^2$，$\epsilon$ 的每一维方差是 1，两者独立。信号部分 $a\,x$ 的方差是 $a^2\sigma_d^2$，噪声部分 $b\,\epsilon$ 的方差是 $b^2$，所以 $\text{SNR}=a^2\sigma_d^2/b^2$。三种写法分别是：flow $a=1-\sigma,\ b=\sigma$；EDM $a=1,\ b=\sigma_e$；VP $a=\sqrt{\bar\alpha},\ b=\sqrt{1-\bar\alpha}$。代入就得到正文的三个式子。
+
+**第 2 步：都换成 $\sigma_e$。** 输入整体乘一个正数，$a$ 和 $b$ 同乘这个数，SNR 不变。flow 的输入除以 $1-\sigma$，得到 $x+\frac{\sigma}{1-\sigma}\epsilon$，所以 $\sigma_e=\frac{\sigma}{1-\sigma}$。VP 的输入除以 $\sqrt{\bar\alpha}$，得到 $x+\sqrt{\frac{1-\bar\alpha}{\bar\alpha}}\,\epsilon$，所以 $\sigma_e=\sqrt{(1-\bar\alpha)/\bar\alpha}$。三种写法的 SNR 都等于 $\sigma_d^2/\sigma_e^2$，于是
+
+$$
+\lambda=\ln\frac{\sigma_d^2}{\sigma_e^2}=2\ln\sigma_d-2\ln\sigma_e .
+$$
+
+**第 3 步：logit-normal 就是对数正态。** 由 $\sigma_e=\sigma/(1-\sigma)$，取对数：$\ln\sigma_e=\ln\sigma-\ln(1-\sigma)=\operatorname{logit}\sigma$。如果 $\operatorname{logit}\sigma\sim\mathcal N(m,s^2)$，那么 $\ln\sigma_e$ 是同一个随机变量，也服从 $\mathcal N(m,s^2)$。再由第 2 步，$\lambda=2\ln\sigma_d-2\ln\sigma_e\sim\mathcal N(2\ln\sigma_d-2m,\ 4s^2)$。
+
+**第 4 步：均匀抽 t 落到 λ 上的密度。** λ 是 t 的单调函数。t 落在一小段 $dt$ 里的概率是 $1\cdot|dt|$（均匀分布的密度是 1），这时 λ 落在对应的一小段 $d\lambda$ 里，概率相同：$p(\lambda)\,|d\lambda|=|dt|$。所以 $p(\lambda)=|dt/d\lambda|=1/|d\lambda/dt|$。
+
+**第 5 步：三个例子。**
+
+- flow，σ 均匀：$\lambda=2\ln\sigma_d-2\operatorname{logit}\sigma$。因为 $\frac{d}{d\sigma}\operatorname{logit}\sigma=\frac{1}{\sigma}+\frac{1}{1-\sigma}=\frac{1}{\sigma(1-\sigma)}$，所以 $|d\lambda/d\sigma|=\frac{2}{\sigma(1-\sigma)}$，$p(\lambda)=\frac{\sigma(1-\sigma)}{2}$。它在 $\sigma=0.5$ 时最大，等于 $1/8$。
+- VP cosine，t 均匀：$\bar\alpha=\cos^2(\pi t/2)$（忽略原文里很小的偏移），所以 $\sigma_e=\tan(\pi t/2)$，$\lambda=2\ln\sigma_d-2\ln\tan(\pi t/2)$。求导：$\frac{d}{dt}\ln\tan\frac{\pi t}{2}=\frac{\pi}{2}\cdot\frac{1}{\sin(\pi t/2)\cos(\pi t/2)}=\frac{\pi}{\sin(\pi t)}$，最后一步用了 $2\sin\theta\cos\theta=\sin2\theta$。所以 $p(\lambda)=\frac{\sin(\pi t)}{2\pi}$，最大值 $\frac{1}{2\pi}\approx0.16$，比 flow 的 0.125 更集中在中间。
+- DDPM 线性 β（1000 步，$\beta$ 从 $10^{-4}$ 线性增加到 0.02）：最后一步 $\bar\alpha_T=\prod_i(1-\beta_i)\approx4.0\times10^{-5}$。取 $\sigma_d=1$，$\lambda_{\min}=\ln\frac{\bar\alpha_T}{1-\bar\alpha_T}\approx-10.1$。也就是说，它从来不在纯噪声（λ = −∞）上训练，推理时却要从纯噪声出发。
+
+</details>
+
+<div class="tw-mount" data-widget="snr"></div>
+
+那么两套训练配置在什么条件下是同一个训练？需要下面四样东西，作为 λ 的函数全部相同：
+
+1. **采样密度 $p(\lambda)$**：每个噪声水平被抽到的频率。
+2. **权重 $w(\lambda)$**：允许差一个常数倍，因为用 Adam 时，loss 整体乘一个常数几乎不影响训练（第 5.3 节）。这里的权重要包括 2.1 节那种藏在输出形式里的部分，所以要先把所有 loss 换算到同一个量上。下面统一换算到 ε 上的 MSE。
+3. **预处理**：网络输入乘多少（$c_{in}$），以及网络输出怎样组合成对干净图的估计 $\hat x=c_{skip}\,z+c_{out}\,F$。第 3 节会细讲 EDM 的这几个系数。
+4. **时间条件**：喂给网络的是 σ、t 还是 $\ln\sigma_e/4$。它们都是 λ 的一一对应函数，网络足够大时没有区别；但时间嵌入在不同区间的分辨率不同，严格说也要相同。
+
+前两样合起来决定目标函数，而且只有乘积 $p\cdot w$ 起作用（[结论 1](#r1)）。$p\cdot w$ 相同、拆法不同，目标就一样，只是梯度噪声不同（第 5 节）。后两样不改变最优解，但会改变优化的难易。
+
+换算到 ε 上的 MSE，常见几种 loss 的权重如下：
+
+| 网络输出和 loss | 相对 ε-MSE 的权重 |
+|---|---|
+| ε，在 ε 上算 MSE | $1$ |
+| x，在 x 上算 MSE | $\sigma_e^2$ |
+| flow 的 v = ε − x | $(1+\sigma_e)^2$ |
+| VP 的 v-prediction | $1+\sigma_e^2$ |
+| EDM 的 F（带 $\lambda(\sigma)$） | $1+\sigma_e^2/\sigma_d^2$ |
+
+一个"完全相同"的例子，是 $\sigma_d=1$ 时的 EDM 和 VP 的 v-prediction。两者的权重都是 $1+\sigma_e^2$，预处理的三个系数也逐项相同，只要 $p(\lambda)$ 取成一样，就是同一个训练。反过来，SD3 和 EDM 即使用同一个 $p(\lambda)$，权重（$(1+\sigma_e)^2$ 对 $1+\sigma_e^2$）和预处理也都不同，所以不是同一个训练。
+
+<details class="derive"><summary>推导：各种 loss 换算到 ε-MSE，以及 EDM（σ_d = 1）为什么等于 VP 的 v-prediction</summary>
+
+下面都在 EDM 的坐标 $z=x+\sigma_e\epsilon$ 上算。网络的任何一种输出，都能换算出一对 $(\hat x,\hat\epsilon)$，满足 $z=\hat x+\sigma_e\hat\epsilon$。
+
+**第 1 步：x。** 真实值也满足 $z=x+\sigma_e\epsilon$。两式相减，$z$ 抵消：$0=(\hat x-x)+\sigma_e(\hat\epsilon-\epsilon)$，即 $\hat x-x=-\sigma_e(\hat\epsilon-\epsilon)$。平方得 $\|\hat x-x\|^2=\sigma_e^2\,\|\hat\epsilon-\epsilon\|^2$。
+
+**第 2 步：flow 的 v。** 2.1 节已经推出 $\|\hat\epsilon-\epsilon\|^2=(1-\sigma)^2\|\hat v-v\|^2$。由 $\sigma=\frac{\sigma_e}{1+\sigma_e}$ 得 $1-\sigma=\frac{1}{1+\sigma_e}$，代入并移项：$\|\hat v-v\|^2=(1+\sigma_e)^2\,\|\hat\epsilon-\epsilon\|^2$。
+
+**第 3 步：VP 的 v。** VP 的目标是 $v=\sqrt{\bar\alpha}\,\epsilon-\sqrt{1-\bar\alpha}\,x$，预测值 $\hat v$ 用同样的式子定义，所以
+
+$$
+\hat v-v=\sqrt{\bar\alpha}\,(\hat\epsilon-\epsilon)-\sqrt{1-\bar\alpha}\,(\hat x-x).
+$$
+
+由第 1 步，$\hat x-x=-\sigma_e(\hat\epsilon-\epsilon)$，并且 $\sigma_e=\sqrt{(1-\bar\alpha)/\bar\alpha}$。代入：
+
+$$
+\hat v-v=\Big(\sqrt{\bar\alpha}+\frac{1-\bar\alpha}{\sqrt{\bar\alpha}}\Big)(\hat\epsilon-\epsilon)=\frac{\bar\alpha+(1-\bar\alpha)}{\sqrt{\bar\alpha}}\,(\hat\epsilon-\epsilon)=\frac{1}{\sqrt{\bar\alpha}}\,(\hat\epsilon-\epsilon).
+$$
+
+又因为 $\sigma_e^2=\frac{1-\bar\alpha}{\bar\alpha}=\frac{1}{\bar\alpha}-1$，所以 $\frac{1}{\bar\alpha}=1+\sigma_e^2$，得 $\|\hat v-v\|^2=(1+\sigma_e^2)\,\|\hat\epsilon-\epsilon\|^2$。
+
+**第 4 步：EDM 的 F。** EDM 写成 $\hat x=c_{skip}z+c_{out}F$，训练目标 $F$ 的定义是让这个式子对真实的 $x$ 成立。相减得 $\hat x-x=c_{out}(\hat F-F)$。EDM 的权重是 $\lambda(\sigma)=1/c_{out}^2$，所以它的 loss 是
+
+$$
+\lambda(\sigma)\,\|\hat x-x\|^2=\|\hat F-F\|^2=\frac{\|\hat x-x\|^2}{c_{out}^2}.
+$$
+
+代入 $c_{out}^2=\frac{\sigma_e^2\sigma_d^2}{\sigma_e^2+\sigma_d^2}$ 和第 1 步：$\|\hat F-F\|^2=\frac{\sigma_e^2+\sigma_d^2}{\sigma_e^2\sigma_d^2}\cdot\sigma_e^2\|\hat\epsilon-\epsilon\|^2=\Big(1+\frac{\sigma_e^2}{\sigma_d^2}\Big)\|\hat\epsilon-\epsilon\|^2$。
+
+**第 5 步：VP v-prediction 的预处理。** VP 的输入是 $x_t=\sqrt{\bar\alpha}\,x+\sqrt{1-\bar\alpha}\,\epsilon=\sqrt{\bar\alpha}\,z$，所以 $c_{in}=\sqrt{\bar\alpha}=\frac{1}{\sqrt{1+\sigma_e^2}}$。2.1 节 CogVideoX 的推导给出 $\hat x=\sqrt{\bar\alpha}\,x_t-\sqrt{1-\bar\alpha}\,\hat v=\bar\alpha\,z-\sqrt{1-\bar\alpha}\,\hat v$，所以
+
+$$
+c_{skip}=\bar\alpha=\frac{1}{1+\sigma_e^2},\qquad c_{out}=-\sqrt{1-\bar\alpha}=-\frac{\sigma_e}{\sqrt{1+\sigma_e^2}} .
+$$
+
+**第 6 步：和 EDM 比。** EDM 的三个系数是 $c_{in}=\frac{1}{\sqrt{\sigma_e^2+\sigma_d^2}}$，$c_{skip}=\frac{\sigma_d^2}{\sigma_e^2+\sigma_d^2}$，$c_{out}=\frac{\sigma_e\sigma_d}{\sqrt{\sigma_e^2+\sigma_d^2}}$。取 $\sigma_d=1$，它们变成 $\frac{1}{\sqrt{1+\sigma_e^2}}$、$\frac{1}{1+\sigma_e^2}$、$\frac{\sigma_e}{\sqrt{1+\sigma_e^2}}$，和第 5 步只差 $c_{out}$ 的符号。符号只意味着网络学 $F=-\hat v$，网络能表示的函数完全一样。权重方面，第 3 步和第 4 步在 $\sigma_d=1$ 时都是 $1+\sigma_e^2$。所以采样分布也相同时，两者是同一个训练。$\sigma_d\ne1$ 时，EDM 的系数和权重随 $\sigma_d$ 改变，VP v-prediction 的不变，两者就不再相同。
+
+**第 7 步：SD3 和 EDM 比。** flow 的输入是 $x_\sigma=(1-\sigma)z$，所以 $c_{in}=1-\sigma=\frac{1}{1+\sigma_e}$。由 $\hat x=x_\sigma-\sigma\hat v=(1-\sigma)z-\sigma\hat v$，得 $c_{skip}=\frac{1}{1+\sigma_e}$，$c_{out}=-\frac{\sigma_e}{1+\sigma_e}$。这三个系数和 EDM 的不同；权重 $(1+\sigma_e)^2$ 和 $1+\sigma_e^2$ 也不同，在 $\sigma_e=1$ 处正好差 2 倍。
+
+</details>
+
+下图可以自己组合两套配置来检查。
+
+<div class="tw-mount" data-widget="equiv"></div>
 
 ## 3. 权重适合做什么：让各噪声水平的 loss 一样大
 
