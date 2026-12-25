@@ -23,6 +23,7 @@ export const langLabel: Record<Lang, string> = { en: 'EN', zh: '中文' };
 
 // Homepage order. `file` is the markdown name in src/content/ (English) and src/content/zh/ (Chinese).
 export const posts = [
+  { slug: 'judge-rl-data', file: 'judge-rl-data' },
   { slug: 'when-the-reward-model-lies', file: 'reward-noise' },
   { slug: 'understanding-optimizers-through-norms', file: 'norms' },
   { slug: 'what-cfg-amplifies', file: 'cfg' },
