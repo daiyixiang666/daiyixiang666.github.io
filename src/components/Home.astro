@@ -1,6 +1,6 @@
 ---
 import '../styles/article.css';
-import { ui, homeHref, postHref, posts, postModule } from '../i18n';
+import { ui, homeHref, postHref, posts, postModule, sections } from '../i18n';
 const t = ui.en;
 // Posts without an English version yet link to their Chinese page.
 const entries = posts.flatMap((p) => {
@@ -25,11 +25,17 @@ const entries = posts.flatMap((p) => {
     </header>
     <main class="home-main">
       <p class="home-intro">{t.intro}</p>
-      {entries.map(({ slug, mod, lang }) => (
-        <article class="home-entry" lang={lang === 'zh' ? 'zh-CN' : undefined}>
-          <a href={postHref(lang, slug)}>{mod.frontmatter.title}</a>
-          <p>{mod.frontmatter.description}</p>
-        </article>
+      {sections.map((section) => (
+        <section class="home-section" aria-labelledby={section.id}>
+          <h2 id={section.id}>{section.title}</h2>
+          <p class="home-section-note">{section.description}</p>
+          {entries.filter((e) => e.section === section.id).map(({ slug, mod, lang }) => (
+            <article class="home-entry" lang={lang === 'zh' ? 'zh-CN' : undefined}>
+              <a href={postHref(lang, slug)}>{mod.frontmatter.title}</a>
+              <p>{mod.frontmatter.description}</p>
+            </article>
+          ))}
+        </section>
       ))}
     </main>
   </body>

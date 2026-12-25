@@ -5,7 +5,7 @@ export const langs: Lang[] = ['en', 'zh'];
 export const ui = {
   en: {
     htmlLang: 'en',
-    site: 'Learning',
+    site: 'Yixiang Dai',
     intro: 'Independent researcher working on reinforcement learning for generative models, especially diffusion and flow models.',
     homeDescription: 'Notes on reinforcement learning for generative models, diffusion models, and optimization.',
     toc: 'ON THIS PAGE',
@@ -13,7 +13,7 @@ export const ui = {
   },
   zh: {
     htmlLang: 'zh-CN',
-    site: 'Learning',
+    site: 'Yixiang Dai',
     toc: '本页目录',
     skip: '跳到正文',
   },
@@ -21,13 +21,21 @@ export const ui = {
 
 export const langLabel: Record<Lang, string> = { en: 'EN', zh: '中文' };
 
-// Homepage order. `file` is the markdown name in src/content/ (English) and src/content/zh/ (Chinese).
-export const posts = [
-  { slug: 'judge-rl-data', file: 'judge-rl-data' },
-  { slug: 'when-the-reward-model-lies', file: 'reward-noise' },
-  { slug: 'understanding-optimizers-through-norms', file: 'norms' },
-  { slug: 'what-cfg-amplifies', file: 'cfg' },
-  { slug: 'timestep-or-loss-weighting', file: 'timestep-weighting' },
+// Homepage sections, in order. Learning explains existing work; Research holds my own questions and experiments.
+export type Section = 'learning' | 'research';
+export const sections: { id: Section; title: string; description: string }[] = [
+  { id: 'learning', title: 'Learning', description: 'Explanations of existing methods and systems.' },
+  { id: 'research', title: 'Research', description: 'My own questions, answered with derivations and experiments.' },
+];
+
+// Order within a section. `file` is the markdown name in src/content/ (English) and src/content/zh/ (Chinese).
+export const posts: { slug: string; file: string; section: Section }[] = [
+  { slug: 'distributed-dit-training', file: 'distributed-dit', section: 'learning' },
+  { slug: 'judge-rl-data', file: 'judge-rl-data', section: 'learning' },
+  { slug: 'understanding-optimizers-through-norms', file: 'norms', section: 'learning' },
+  { slug: 'what-cfg-amplifies', file: 'cfg', section: 'learning' },
+  { slug: 'when-the-reward-model-lies', file: 'reward-noise', section: 'research' },
+  { slug: 'timestep-or-loss-weighting', file: 'timestep-weighting', section: 'research' },
 ];
 
 export const homeHref = '/';

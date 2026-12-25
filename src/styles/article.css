@@ -46,3 +46,5 @@ html:lang(zh) .prose details.derive,html:lang(zh) .prose details.proof{text-alig
 .w-chart{max-width:600px;cursor:default;touch-action:auto}.w-chart text{font-family:var(--sans)}.w-two{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px}.w-two .w-chart{max-width:none}.w-chart-title{font:12.5px/1.5 var(--sans);color:var(--muted);text-align:center;margin-top:6px}.w-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px;font:12.5px/1.6 var(--sans);color:var(--muted);margin-top:10px}.w-key::before{content:'';display:inline-block;width:20px;border-top:3px solid var(--c);vertical-align:middle;margin-right:7px}.w-key-dash::before{border-top-style:dashed}
 @media(max-width:640px){.w-two{grid-template-columns:1fr}}
 @media(max-width:560px){.w-chart text{font-size:21px}.w-chart-sm text{font-size:18px}}
+
+.home-section{max-width:720px;margin-top:52px;border-top:1px solid var(--line);padding-top:26px}.home-section h2{font-size:26px;line-height:1.3;font-weight:400;margin:0}.home-section-note{font:14px/1.7 var(--sans);color:var(--muted);margin:6px 0 0}.home-section .home-entry{margin-top:26px}
