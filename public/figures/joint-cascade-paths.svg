@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 430" width="560" height="430" font-family="-apple-system,'PingFang SC','Noto Sans SC',sans-serif" font-size="16" fill="#333">
+<defs>
+<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f5fc4"/></marker>
+<marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c8641e"/></marker>
+</defs>
+<rect width="560" height="430" fill="#fff"/>
+<rect x="130" y="60" width="300" height="300" fill="#f7f8fa" stroke="#cfd3da"/>
+<path d="M418 60H142" stroke="#c8641e" stroke-width="3" fill="none" marker-end="url(#o)"/>
+<path d="M130 72V348" stroke="#c8641e" stroke-width="3" fill="none" marker-end="url(#o)"/>
+<path d="M421 69L139 351" stroke="#2f5fc4" stroke-width="3" fill="none" marker-end="url(#b)"/>
+<circle cx="430" cy="60" r="6"/><circle cx="130" cy="360" r="6"/><circle cx="130" cy="60" r="5" fill="#c8641e"/>
+<text x="442" y="56">纯噪声</text><text x="442" y="77">(1, 1)</text>
+<text x="118" y="366" text-anchor="end">干净数据</text><text x="118" y="387" text-anchor="end">(0, 0)</text>
+<text x="280" y="44" text-anchor="middle" fill="#a84f12">串行第一步：只去视频噪声</text>
+<text x="118" y="200" text-anchor="end" fill="#a84f12">串行第二步</text><text x="118" y="222" text-anchor="end" fill="#a84f12">只去音频噪声</text>
+<text x="300" y="235" fill="#2f5fc4">联合：同时去噪</text>
+<text x="290" y="392" text-anchor="middle">视频噪声强度 s</text>
+<text x="452" y="215" transform="rotate(90 452 215)" text-anchor="middle">音频噪声强度 t</text>
+</svg>

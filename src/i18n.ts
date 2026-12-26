@@ -30,6 +30,7 @@ export const sections: { id: Section; title: string; description: string }[] = [
 
 // Order within a section. `file` is the markdown name in src/content/ (English) and src/content/zh/ (Chinese).
 export const posts: { slug: string; file: string; section: Section }[] = [
+  { slug: 'joint-vs-cascaded-generation', file: 'joint-vs-cascaded', section: 'learning' },
   { slug: 'distributed-dit-training', file: 'distributed-dit', section: 'learning' },
   { slug: 'judge-rl-data', file: 'judge-rl-data', section: 'learning' },
   { slug: 'understanding-optimizers-through-norms', file: 'norms', section: 'learning' },
