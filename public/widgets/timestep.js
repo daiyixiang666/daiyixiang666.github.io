@@ -32,7 +32,7 @@ function slider(parent, label, min, max, step, value, fmt, onInput) {
   show();
   return { set(v) { input.value = String(v); show(); } };
 }
-function presets(parent, label, options, onPick) {
+function presets(parent, label, options, onPick, first = 0) {
   const row = h('div', 'tw-seg', parent);
   h('span', 'tw-label', row, label);
   const buttons = options.map((o) => {
@@ -42,7 +42,7 @@ function presets(parent, label, options, onPick) {
     return b;
   });
   function mark(active) { buttons.forEach((b) => b.setAttribute('aria-pressed', String(b === active))); }
-  mark(buttons[0]);
+  mark(buttons[first]);
   return { clear: () => mark(null) };
 }
 function legend(parent, items) {
@@ -469,6 +469,7 @@ function mountEquiv(root) {
     fmU: L('flow：σ 均匀', 'Flow: uniform σ'),
     fmShift: L('flow：σ 均匀 + shift', 'Flow: uniform σ + shift'),
     lnN: L('ln σ_e ~ N(m, s²)（= flow logit-normal）', 'ln σ_e ~ N(m, s²) (= flow logit-normal)'),
+    lnNsh: L('flow：logit-normal + shift', 'Flow: logit-normal + shift'),
     cos: L('VP cosine：t 均匀', 'VP cosine: uniform t'),
     ddpm: L('DDPM 线性 β：t 均匀', 'DDPM linear β: uniform t'),
   };
@@ -476,23 +477,31 @@ function mountEquiv(root) {
     eps: L('ε，在 ε 上算 MSE', 'ε, MSE on ε'),
     x: L('x，在 x 上算 MSE', 'x, MSE on x'),
     vfm: L('flow 的 v = ε − x', 'Flow v = ε − x'),
+    xv: L('x，在 flow 的 v 上算 MSE（JiT）', 'x, MSE on flow v (JiT)'),
     vvp: L('VP 的 v-prediction', 'VP v-prediction'),
     F: L('EDM 的 F（带 λ(σ)）', 'EDM F (with λ(σ))'),
   };
   const COORD = {
     fm: L('flow：(1−σ)x + σε', 'Flow: (1−σ)x + σε'),
+    fmN: L('flow，噪声 ×c：(1−σ)x + cσε', 'Flow, noise ×c: (1−σ)x + cσε'),
     vp: 'VP: √ᾱ x + √(1−ᾱ) ε',
     edm: L('EDM：c_in (x + σ_e ε)', 'EDM: c_in (x + σ_e ε)'),
   };
-  const DEF = { m: 0, s: 1, sh: 3, match: false };
+  const DEF = { m: 0, s: 1, sh: 3, c: 4, match: false };
   const PRE = [
     { label: L('SD3 ↔ EDM，同一个 p', 'SD3 ↔ EDM, same p'), sd: 1, A: { coord: 'fm', samp: 'lnN', out: 'vfm' }, B: { coord: 'edm', samp: 'lnN', out: 'F' } },
     { label: L('EDM（σ_d = 1）↔ VP v-pred', 'EDM (σ_d = 1) ↔ VP v-pred'), sd: 1, A: { coord: 'edm', samp: 'lnN', m: -1.2, s: 1.2, out: 'F' }, B: { coord: 'vp', samp: 'lnN', m: -1.2, s: 1.2, out: 'vvp' } },
     { label: L('同一个目标，换一种拆法', 'Same objective, split differently'), sd: 1, A: { coord: 'fm', samp: 'lnN', out: 'vfm' }, B: { coord: 'fm', samp: 'fmU', out: 'vfm', match: true } },
     { label: L('flow 均匀 σ ↔ EDM 默认', 'Flow uniform σ ↔ EDM default'), sd: 0.5, A: { coord: 'fm', samp: 'fmU', out: 'vfm' }, B: { coord: 'edm', samp: 'lnN', m: -1.2, s: 1.2, out: 'F' } },
     { label: L('cosine ↔ DDPM 线性', 'Cosine ↔ DDPM linear'), sd: 1, A: { coord: 'vp', samp: 'cos', out: 'eps' }, B: { coord: 'vp', samp: 'ddpm', out: 'eps' } },
+    { key: 'noise', label: L('shift 8 ↔ 噪声 ×8（SenseNova）', 'Shift 8 ↔ noise ×8 (SenseNova)'), sd: 1, A: { coord: 'fm', samp: 'lnNsh', m: 0.8, s: 0.8, sh: 8, out: 'xv' }, B: { coord: 'fmN', samp: 'lnN', m: 0.8, s: 0.8, c: 8, out: 'xv' } },
   ];
-  const cfg = { A: { ...DEF, ...PRE[0].A }, B: { ...DEF, ...PRE[0].B } };
+  // data-preset="KEY" on the mount picks the example shown first
+  const first = Math.max(0, PRE.findIndex((o) => o.key && o.key === root.dataset.preset));
+  sd = PRE[first].sd;
+  const cfg = { A: { ...DEF, ...PRE[first].A }, B: { ...DEF, ...PRE[first].B } };
+  // noise multiplier: only the "noise ×c" input has one
+  const nc = (c) => (c.coord === 'fmN' ? c.c : 1);
 
   root.replaceChildren();
   const box = h('figure', 'tw', root);
@@ -501,7 +510,7 @@ function mountEquiv(root) {
     sd = o.sd; sdSeg.set(sd);
     cfg.A = { ...DEF, ...o.A }; cfg.B = { ...DEF, ...o.B };
     buildCards(); draw();
-  });
+  }, first);
   const sdSeg = segButtons(ctr, L('数据标准差 σ_d', 'Data std σ_d'), [[1, '1'], [0.5, '0.5']], sd, (v) => { sd = v; pre.clear(); draw(); });
   const cards = h('div', 'tw-cfgs', box);
   legend(box, [[C.blue, false, L('配置 A', 'Setup A')], [C.gold, true, L('配置 B', 'Setup B')]]);
@@ -541,12 +550,13 @@ function mountEquiv(root) {
       h('div', 'tw-ptitle', card, L(`配置 ${n}`, `Setup ${n}`));
       const ch = (k) => (v) => { c[k] = v; pre.clear(); buildCards(); draw(); };
       sel(card, L('网络输入', 'Network input'), COORD, c.coord, ch('coord'));
+      if (c.coord === 'fmN') slider(card, 'c', 1, 10, 0.5, c.c, (v) => v.toFixed(1), (v) => { c.c = v; pre.clear(); draw(); });
       sel(card, L('噪声水平怎么抽', 'How noise is drawn'), SAMP, c.samp, ch('samp'));
-      if (c.samp === 'lnN') {
+      if (c.samp === 'lnN' || c.samp === 'lnNsh') {
         slider(card, 'm', -2, 2, 0.1, c.m, (v) => v.toFixed(1), (v) => { c.m = v; pre.clear(); draw(); });
         slider(card, 's', 0.4, 2.5, 0.1, c.s, (v) => v.toFixed(1), (v) => { c.s = v; pre.clear(); draw(); });
       }
-      if (c.samp === 'fmShift') slider(card, 'shift', 1, 10, 0.5, c.sh, (v) => v.toFixed(1), (v) => { c.sh = v; pre.clear(); draw(); });
+      if (c.samp === 'fmShift' || c.samp === 'lnNsh') slider(card, 'shift', 1, 10, 0.5, c.sh, (v) => v.toFixed(1), (v) => { c.sh = v; pre.clear(); draw(); });
       sel(card, L('网络输出和 loss', 'Output and loss'), OUT, c.out, ch('out'));
       if (n === 'B') {
         const lab = h('label', 'tw-check', card);
@@ -560,20 +570,22 @@ function mountEquiv(root) {
 
   const DL = 0.02, LG = Array.from({ length: 1601 }, (_, i) => -16 + i * DL);
   const pOf = (c, lam) => {
-    const u = Math.log(sd) - lam / 2;
+    const u = Math.log(sd) - lam / 2 - Math.log(nc(c)); // ln σ_e before the noise is multiplied by c
     switch (c.samp) {
       case 'fmU': { const q = sigmoid(u); return 0.5 * q * (1 - q); }
       case 'fmShift': { const q = sigmoid(u - Math.log(c.sh)); return 0.5 * q * (1 - q); }
       case 'lnN': return 0.5 * npdf(u, c.m, c.s);
+      case 'lnNsh': return 0.5 * npdf(u, c.m + Math.log(c.sh), c.s);
       case 'cos': return 0.5 / (Math.PI * Math.cosh(u));
       default: return 0.5 * ddpmPu(u);
     }
   };
-  const wOf = (o, se) => ({ eps: 1, x: se * se, vfm: (1 + se) ** 2, vvp: 1 + se * se, F: 1 + (se * se) / (sd * sd) })[o];
+  const wOf = (o, se, c) => ({ eps: 1, x: se * se, vfm: (c + se) ** 2, xv: (c + se) ** 2, vvp: 1 + se * se, F: 1 + (se * se) / (sd * sd) })[o];
   function prec(c, se) {
-    const cin = c.coord === 'fm' ? 1 / (1 + se) : c.coord === 'vp' ? 1 / Math.sqrt(1 + se * se) : 1 / Math.sqrt(se * se + sd * sd);
+    const k0 = nc(c);
+    const cin = c.coord === 'fm' || c.coord === 'fmN' ? k0 / (k0 + se) : c.coord === 'vp' ? 1 / Math.sqrt(1 + se * se) : 1 / Math.sqrt(se * se + sd * sd);
     const [k, o] = {
-      eps: [1, se], x: [0, 1], vfm: [1 / (1 + se), se / (1 + se)], vvp: [1 / (1 + se * se), se / Math.sqrt(1 + se * se)],
+      eps: [1, se], x: [0, 1], vfm: [k0 / (k0 + se), se / (k0 + se)], xv: [0, 1], vvp: [1 / (1 + se * se), se / Math.sqrt(1 + se * se)],
       F: [(sd * sd) / (se * se + sd * sd), (se * sd) / Math.sqrt(se * se + sd * sd)],
     }[c.out];
     return [cin * Math.sqrt(se * se + sd * sd), k, o];
@@ -583,8 +595,8 @@ function mountEquiv(root) {
     const norm = (a) => { const z = a.reduce((p, q) => p + q, 0) * DL; return a.map((v) => v / z); };
     const pA = norm(LG.map((l) => pOf(cfg.A, l))), pB = norm(LG.map((l) => pOf(cfg.B, l)));
     const ses = LG.map((l) => Math.exp(Math.log(sd) - l / 2));
-    const wA = ses.map((x) => wOf(cfg.A.out, x));
-    const wB = cfg.B.match ? LG.map((_, i) => (pB[i] > 1e-12 ? (pA[i] * wA[i]) / pB[i] : 0)) : ses.map((x) => wOf(cfg.B.out, x));
+    const wA = ses.map((x) => wOf(cfg.A.out, x, nc(cfg.A)));
+    const wB = cfg.B.match ? LG.map((_, i) => (pB[i] > 1e-12 ? (pA[i] * wA[i]) / pB[i] : 0)) : ses.map((x) => wOf(cfg.B.out, x, nc(cfg.B)));
     const qA = pA.map((p, i) => p * wA[i]), qB = pB.map((p, i) => p * wB[i]);
     const pmax = Math.max(...pA, ...pB), R = LG.map((_, i) => pA[i] + pB[i] > 1e-4 * pmax);
     const pSame = 0.5 * pA.reduce((acc, p, i) => acc + Math.abs(p - pB[i]), 0) * DL < 0.01;
@@ -624,14 +636,15 @@ function mountEquiv(root) {
     const lq = (q) => {
       const v = q.map((x, i) => (R[i] && x > 0 ? Math.log10(x) : NaN));
       let sum = 0, n = 0;
-      v.forEach((x, i) => { if (isFinite(x) && Math.abs(LG[i]) < 4) { sum += x; n++; } });
+      v.forEach((x, i) => { const m = pA[i] + pB[i]; if (isFinite(x)) { sum += m * x; n += m; } });
       const mu = n ? sum / n : 0;
       return v.map((x) => x - mu);
     };
     const FQ = frameXY(svQ, 190, [-12, 12], [-4, 4], [-12, -6, 0, 6, 12], [-4, -2, 0, 2, 4], 'λ');
     lineXY(svQ, FQ, pts(lq(qA)), C.blue);
     lineXY(svQ, FQ, pts(lq(qB)), C.gold, '6 4');
-    [[0, [0, 1.6], [0, 0.5, 1, 1.5]], [1, [0, 1.05], [0, 0.5, 1]], [2, [0, 1.05], [0, 0.5, 1]]].forEach(([j, yr, ytk], k) => {
+    const cm = Math.max(nc(cfg.A), nc(cfg.B));
+    [[0, [0, cm > 1.4 ? 1.1 * cm : 1.6], cm > 1.4 ? [0, cm / 2, cm] : [0, 0.5, 1, 1.5]], [1, [0, 1.05], [0, 0.5, 1]], [2, [0, 1.05], [0, 0.5, 1]]].forEach(([j, yr, ytk], k) => {
       const F = frameXY(svC[k], 140, [-12, 12], yr, [-10, 0, 10], ytk, '');
       const cut = (P) => P.map(([l, v]) => [l, Math.min(v[j], yr[1])]);
       lineXY(svC[k], F, cut(PA), C.blue);

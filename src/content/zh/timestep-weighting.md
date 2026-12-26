@@ -521,7 +521,7 @@ FLUX.1 Kontext 技术报告的附录 A.2 也写了这一点。FLUX 的"动态 sh
 
 </div>
 
-### 4.2 分辨率和帧数：三种写法，效果一样
+### 4.2 分辨率和帧数：三种写法，同一个抽样分布
 
 分辨率越高，需要的噪声越多。原因是高分辨率图像里相邻像素很像，加同样多的噪声，把周围像素平均一下，还是很容易看出原图。SD3 用一张所有像素颜色都相同的图推出：像素数从 $n$ 变到 $m$ 时，shift 应取 $\sqrt{m/n}$。从 256² 到 1024²，理论值是 4，论文实际用的是 3。
 
@@ -552,10 +552,10 @@ $$
 附录 A 里的代码把这个想法写成了三种形式：
 
 - **直接 shift**：SD3/SD3.5 固定用 3；FLUX 推理时按 token 数线性插值 $\mu$（256 个 token 时 0.5，4096 个 token 时 1.15，即 $s$ 从 1.65 到 3.16）；Open-Sora 2.0 训练时用 $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$，把帧数 $T$ 也算进去；LTX-2 按总 token 数调 logit 均值。
-- **放大噪声**：JiT 和 SenseNova 不做 shift，而是把噪声乘一个系数 $c$：$(1-\sigma)x+c\,\sigma\epsilon$。噪声变成 $c$ 倍，相当于 $\sigma/(1-\sigma)$ 乘了 $c$，在 logit 坐标下就是平移 $\ln c$，和 shift $c$ 效果相同。SenseNova 发布的启动脚本里 $c=\sqrt{L/64}$，$L$ 是图像 token 数。它的基础抽样分布沿用 JiT：在 JiT 的方向（$t=1$ 为干净）上是 logit-normal(−0.8, 0.8)。$L=4096$ 时 $c=8$，logit 均值再往噪声那边移 $\ln 8\approx2.08$，变成 −2.88，抽到的样本里干净图所占比例的中位数只有约 0.05。和 shift 不同的是，放大噪声也会改变网络输入的大小，所以 SenseNova 额外加了一个 embedding，告诉网络当前的 $c$ 是多少。
+- **放大噪声**：JiT 和 SenseNova 不做 shift，而是把噪声乘一个系数 $c$：$(1-\sigma)x+c\,\sigma\epsilon$。噪声变成 $c$ 倍，相当于 $\sigma/(1-\sigma)$ 乘了 $c$，在 logit 坐标下就是平移 $\ln c$，抽样分布和 shift $c$ 的相同。但它还会改变 loss 的权重，见 4.3 节。SenseNova 发布的启动脚本里 $c=\sqrt{L/64}$，$L$ 是图像 token 数。它的基础抽样分布沿用 JiT：在 JiT 的方向（$t=1$ 为干净）上是 logit-normal(−0.8, 0.8)。$L=4096$ 时 $c=8$，logit 均值再往噪声那边移 $\ln 8\approx2.08$，变成 −2.88，抽到的样本里干净图所占比例的中位数只有约 0.05。和 shift 不同的是，放大噪声也会改变网络输入的大小，所以 SenseNova 额外加了一个 embedding，告诉网络当前的 $c$ 是多少。
 - **缩放 $\sigma$**：Cosmos-Predict2 处理视频时把 EDM 的 $\sigma$ 乘以 $\sqrt{24}$，效果约等于 shift 4.9。
 
-<details class="derive"><summary>推导：三种写法为什么等价，以及文中的数字</summary>
+<details class="derive"><summary>推导：三种写法为什么给出同一个抽样分布，以及文中的数字</summary>
 
 **FLUX 的 $\mu$。** 由上面的推导，动态 shift 就是 $s=e^\mu$：$e^{0.5}\approx1.65$，$e^{1.15}\approx3.16$。
 
@@ -566,7 +566,7 @@ $$
 \sigma'=\frac{c\sigma}{1-\sigma+c\sigma},\quad 1-\sigma'=\frac{1-\sigma}{1-\sigma+c\sigma}.
 $$
 
-所以放大噪声后的输入，就是标准路径在 $\sigma'$ 处的输入再乘一个常数 $k$。两式相除得 $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$，取对数：$\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$，和 shift $c$ 一样。区别只在多出来的整体缩放 $k$，网络需要知道它，所以 SenseNova 加了 noise-scale embedding。
+所以放大噪声后的输入，就是标准路径在 $\sigma'$ 处的输入再乘一个常数 $k$。两式相除得 $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$，取对数：$\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$，和 shift $c$ 一样。输入上的区别只在多出来的整体缩放 $k$；权重上的区别在 4.3 节讲。
 
 **SenseNova 的数字。** JiT 方向上 $\operatorname{logit}t\sim\mathcal N(-0.8,0.8^2)$，$t=1-\sigma$。因为 $\operatorname{logit}(1-\sigma)=\ln\frac{1-\sigma}{\sigma}=-\operatorname{logit}\sigma$，所以 $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$。再平移 $\ln c$，$c=\sqrt{L/64}$：
 
@@ -580,6 +580,92 @@ $$
 Wan 2.2 用了两个专家网络（MoE），把这个思路推到了头：一个专门处理噪声多的那一段，一个专门处理噪声少的那一段，在 $\sigma$ 轴上一刀切开，各自只在自己那段上训练。相当于每个专家用一个截断的抽样分布。
 
 这一部分主要靠实验：分布的形状和参数是对比实验选出来的，推导只能告诉你往哪个方向调、大概调多少。
+
+### 4.3 放大噪声和 shift 差在哪：权重有没有跟着搬
+
+上一节说放大噪声 $c$ 倍和 shift $c$ 给出同一个抽样分布。但按 2.2 节的四个条件逐项对比，两者并不是同一个训练：放大噪声时，权重也跟着平移了。下面两列都用 JiT 和 SenseNova 的输出形式，即网络预测 x、在 v 上算 loss，权重换算到 ε-MSE 上：
+
+| | shift $c$ | 噪声 ×$c$ |
+|---|---|---|
+| 采样密度 $p(\lambda)$ | 平移 $-2\ln c$ | 平移 $-2\ln c$，相同 |
+| 权重 $w(\lambda)$ | 不动，$(1+\sigma_e)^2$ | 一起平移，$(c+\sigma_e)^2$ |
+| 网络输入的大小 | 约为 1 | 随 σ 变化，最大到 $c$ |
+| 网络收到的时间 | 平移后的 $\sigma'$，挤在 1 附近 | 原来的 σ，外加 $c$（SenseNova） |
+
+**为什么要这样设计：让同一个 σ 在每个分辨率上都是同一件事。** 拿一张边长放大到 $c$ 倍的图，把噪声也放大 $c$ 倍，再把每个 $c\times c$ 的小块取平均。$c^2$ 个独立噪声平均后，标准差缩小到 $1/c$，正好抵消放大的 $c$ 倍。平均出来的小图，和低分辨率训练时在同一个 σ 上看到的输入完全一样。所以就图像的大致结构而言，模型在 σ = 0.7 时面对的问题，256² 和 2048² 一样难。
+
+问题一样难，低分辨率上调好的配方就可以原样搬过来：σ 怎么抽、loss 的权重、$1/\sigma^2$ 的截断位置、时间嵌入用到的区间、推理时怎么分步，都不用改。JiT 的附录就是这么说的：从 256² 换到 512²，把噪声乘 2 是为了复用同一套配方，其余设置都没有动。SenseNova 把这个做法用到了一个模型同时训练多种分辨率的情况，每张图按自己的 token 数取 $c$，2048² 时 $c=8$。
+
+**权重为什么也该跟着搬。** v-loss 的权重 $1/\sigma^2$ 是一种补偿：输入越干净，x 上的误差越小，所以要多放大一些（2.1 节）。它该在哪里放大多少，取决于"什么时候算干净"。分辨率提高以后，同样的 $\sigma_e$ 对应的图更容易看清，这条界线也就跟着移动了。shift 只搬了样本，没搬权重。样本都被推到 $\sigma'\approx1$ 附近，那里 $1/\sigma'^2$ 几乎处处等于 1，补偿就基本失效了。以 $c=8$、基础分布 logit-normal(0.8, 0.8) 为例，在分布的三个位置上算出 x 误差的权重：
+
+| 样本在分布里的位置 | 256² 的原配方 | shift 8 | 噪声 ×8 |
+|---|---|---|---|
+| 最干净的 5% 处 | 7.2 | 1.46 | 7.2 |
+| 中位数 | 2.1 | 1.12 | 2.1 |
+| 最吵的 5% 处 | 1.26 | 1.03 | 1.26 |
+| 两头相差 | 5.7 倍 | 1.4 倍 | 5.7 倍 |
+
+shift 8 之后，名义上还在 v 上算 loss，实际已经接近直接在 x 上算 MSE。这两种 loss 的差别，JiT 在 256² 上测过（都预测 x）：在 x 上算，FID 是 10.14；在 v 上算，是 8.62。那个实验没有做 shift，所以只能说明这个权重有用，不能直接当作两种写法的差距。
+
+反过来，如果不想改网络的输入，也可以保留 shift $c$，再给 v-loss 乘上 $\big(c(1-\sigma')+\sigma'\big)^2$。这样 $p$ 和 $w$ 都和放大噪声时相同，差别只剩网络的输入和时间条件。
+
+<details class="derive"><summary>推导：小块平均、权重的平移，以及表里的数字</summary>
+
+记低分辨率训练的输入为 $(1-\sigma)x+\sigma\epsilon$。高分辨率图的边长是它的 $c$ 倍，并假设低分辨率图就是高分辨率图按 $c\times c$ 小块取平均得到的。
+
+**第 1 步：对高分辨率输入取平均。** 高分辨率的输入是 $z_i=(1-\sigma)x_i+c\,\sigma\epsilon_i$，$i$ 是小块里的像素，共 $c^2$ 个。取平均：
+
+$$
+\bar z=(1-\sigma)\,\bar x+c\,\sigma\,\bar\epsilon .
+$$
+
+$\bar\epsilon$ 是 $c^2$ 个独立标准高斯的平均，方差是 $1/c^2$，标准差是 $1/c$，所以 $c\,\bar\epsilon$ 又是标准高斯，记作 $\epsilon'$。于是 $\bar z=(1-\sigma)\bar x+\sigma\epsilon'$，和低分辨率训练在同一个 σ 上的输入同分布。
+
+**第 2 步：loss 分成大致结构和细节两部分。** 记误差 $e_i=\hat x_i-x_i$，小块平均为 $\bar e$。把 $e_i$ 写成 $\bar e+(e_i-\bar e)$ 再平方，交叉项 $2\bar e\,(e_i-\bar e)$ 对 $i$ 求平均后为 0，因此
+
+$$
+\frac{1}{c^2}\sum_i e_i^2=\bar e^2+\frac{1}{c^2}\sum_i(e_i-\bar e)^2 .
+$$
+
+第一项是大致结构的误差，第二项是细节的误差。由第 1 步，如果网络估计 $\bar x$ 时只用到 $\bar z$，第一项和低分辨率时在同一个 σ 上的误差相同，记作 $E(\sigma)$。σ 的分布相同，权重也都是 $1/\sigma^2$，所以这一部分对目标函数的贡献 $p(\sigma)\,E(\sigma)/\sigma^2$ 也处处相同。
+
+**第 3 步：换成 shift。** 由 4.2 节，同样的信息量在标准路径上位于 $\sigma'=\dfrac{c\sigma}{1-\sigma+c\sigma}$，误差还是 $E(\sigma)$，但代码乘的权重变成了 $1/\sigma'^2$。把两个权重写成同样的形式：
+
+$$
+\frac{1}{\sigma^2}=\Big(1+\frac{1-\sigma}{\sigma}\Big)^2,\qquad
+\frac{1}{\sigma'^2}=\Big(\frac{1-\sigma+c\sigma}{c\sigma}\Big)^2=\Big(1+\frac1c\cdot\frac{1-\sigma}{\sigma}\Big)^2 .
+$$
+
+$c$ 越大，第二个式子越接近 1，也就是越接近在 x 上算 MSE。
+
+**第 4 步：表里的数字。** $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$，正态分布 5% 和 95% 的位置在均值两侧 $1.645\times0.8=1.316$ 处，所以三个位置的 logit 是 −0.516、0.8、2.116。
+
+- 不加 shift：$\sigma=\operatorname{sigmoid}(\cdot)=0.374,\ 0.690,\ 0.892$，$1/\sigma^2=7.2,\ 2.1,\ 1.26$。噪声 ×8 时 σ 的分布不变，所以数字相同。
+- shift 8：logit 各加 $\ln8=2.079$，变成 1.563、2.879、4.195，$\sigma'=0.827,\ 0.947,\ 0.985$，$1/\sigma'^2=1.46,\ 1.12,\ 1.03$。
+
+**第 5 步：换算到 ε-MSE。** 噪声 ×$c$ 时，输入除以 $1-\sigma$ 得到 $x+\frac{c\sigma}{1-\sigma}\epsilon$，所以 $\sigma_e=\frac{c\sigma}{1-\sigma}$，解出 $\sigma=\frac{\sigma_e}{c+\sigma_e}$。2.2 节推导过 $\|\hat x-x\|^2=\sigma_e^2\|\hat\epsilon-\epsilon\|^2$，两边乘 $1/\sigma^2=\big(\frac{c+\sigma_e}{\sigma_e}\big)^2$，权重就是 $(c+\sigma_e)^2$。取 $c=1$ 就是标准 flow 的 $(1+\sigma_e)^2$。又因为 $(c+\sigma_e)^2=c^2(1+\sigma_e/c)^2$，$c^2$ 是常数，剩下的部分只依赖 $\sigma_e/c$，所以它正是原来的权重在 $\ln\sigma_e$ 上平移 $\ln c$，在 λ 上平移 $-2\ln c$。
+
+**第 6 步：给 shift 补上权重。** 要补的倍数是 $\dfrac{1/\sigma^2}{1/\sigma'^2}=\Big(\dfrac{\sigma'}{\sigma}\Big)^2=\Big(\dfrac{c}{1-\sigma+c\sigma}\Big)^2$。代码里只有 $\sigma'$，所以要把它换成 $\sigma'$ 的函数。由 4.2 节，$1-\sigma'=\dfrac{1-\sigma}{1-\sigma+c\sigma}$，因此
+
+$$
+c(1-\sigma')+\sigma'=\frac{c(1-\sigma)+c\sigma}{1-\sigma+c\sigma}=\frac{c}{1-\sigma+c\sigma},
+$$
+
+正好是要补的倍数的平方根。
+
+</details>
+
+下图是 2.2 节的同一个工具，已经选好了这两套配置。左上图里两条采样曲线重合，右上图里目标函数不重合。
+
+<div class="tw-mount" data-widget="equiv" data-preset="noise"></div>
+
+这个做法也有代价和没有验证的地方：
+
+- **"一样难"只对大致结构成立。** 高分辨率多出来的细节在低分辨率图里并不存在，要在噪声比较小的时候才学得到。而两种写法都把样本推离了那里：$\sigma_e<1$（噪声比信号弱，取 $\sigma_d=1$）的样本，在基础分布里占 16%，$c=8$ 时只剩约 0.016%。放大噪声的权重在这一段更大（$\sigma_e=1$ 处是 shift 的约 20 倍），能补回一些，但样本太少，梯度会很抖（第 5 节）。
+- **网络输入的大小不再固定。** $c=8$ 时，输入的标准差在约 1 到 8 之间变化，代码里没有再做归一化。JiT 每个分辨率单独训练一个模型，$c$ 是常数，所以不需要告诉网络。SenseNova 在一个模型里混合多种分辨率，同一个 σ 配上不同的 $c$，噪声大小就不同，所以加了 noise-scale embedding。
+- **没有直接的对照实验。** 两篇论文给出的理由都是让各分辨率的信噪比一致。"权重也跟着搬"是我从它们的公式推出来的，我没有在论文里找到"噪声 ×$c$"和"shift $c$"的对比，所以不知道它实际带来多少提升。
+
+把噪声相对图像放大的想法早就有了。Chen (2023) 把图像乘一个小于 1 的系数，效果相同，并发现分辨率越高，最好的系数越小。不同的是，他们会先把输入归一化到单位方差，再送进网络。
 
 ## 5. 两种办法的真正区别：梯度的波动
 
@@ -924,7 +1010,7 @@ batch 64，20000 步；SGD 和 Adam 各试 5 个学习率，每种方式取它�
 1. **先换算到同一个量上，再看权重。** 把 loss 都写成"v 上的误差 × 某个系数"，再判断这个系数是真正的权重、单纯的换算，还是两者抵消了。
 2. **想多学某段噪声，就改采样。** 用权重的话，batch 实际只剩 ESS 那么多。权重只用来对齐 loss 大小，而且要有上限，比如 JiT 的截断、Min-SNR 的上限。
 3. **不要让采样和权重在同一段噪声上反着调。** 如果两者都需要，先把它们乘起来，归一化成一个分布 $p\cdot w/Z$，再直接按这个分布抽。
-4. **shift 就是平移 logit 均值。** 适配分辨率和帧数时，shift、放大噪声、缩放 $\sigma$ 三种写法效果一样，选一种就行，不要叠加。
+4. **shift 就是平移 logit 均值。** 适配分辨率和帧数时，shift、放大噪声、缩放 $\sigma$ 三种写法给出同一个抽样分布，选一种就行，不要叠加。放大噪声还会让权重一起平移（4.3 节）。
 5. **检查时间方向，确认 shift 真的生效了。** 第 7 节的两个 bug 都不会报错，只会悄悄改变训练用的分布。
 6. **用 Adam 时，注意 $\hat v$ 被大梯度拉高。** 权重在不同噪声水平上差别很大时，可以考虑调小 $\beta_2$，或者干脆改成采样。
 
@@ -1015,6 +1101,7 @@ JiT 和 SenseNova 的采样分布在它们自己的方向（t=1 为干净）上�
 - Kingma, D. P., Salimans, T., Poole, B. & Ho, J. (2021). *Variational Diffusion Models*. NeurIPS 2021. arXiv:2107.00630.
 - Choi, J. et al. (2022). *Perception Prioritized Training of Diffusion Models*. CVPR 2022. arXiv:2204.00227.
 - Karras, T., Aittala, M., Aila, T. & Laine, S. (2022). *Elucidating the Design Space of Diffusion-Based Generative Models*. NeurIPS 2022. arXiv:2206.00364.
+- Chen, T. (2023). *On the Importance of Noise Scheduling for Diffusion Models*. arXiv:2301.10972.
 - Hang, T. et al. (2023). *Efficient Diffusion Training via Min-SNR Weighting Strategy*. ICCV 2023. arXiv:2303.09556.
 - Kingma, D. P. & Gao, R. (2023). *Understanding Diffusion Objectives as the ELBO with Simple Data Augmentation*. NeurIPS 2023. arXiv:2303.00848.
 - Karras, T. et al. (2024). *Analyzing and Improving the Training Dynamics of Diffusion Models*. CVPR 2024. arXiv:2312.02696.

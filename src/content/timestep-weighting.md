@@ -521,7 +521,7 @@ Appendix A.2 of the FLUX.1 Kontext report says this too. FLUX's "dynamic shift" 
 
 </div>
 
-### 4.2 Resolution and frame count: three ways to write the same thing
+### 4.2 Resolution and frame count: three forms, one sampling distribution
 
 The higher the resolution, the more noise is needed. The reason is that neighboring pixels in a high-resolution image are very similar: with the same amount of noise, averaging nearby pixels still reveals the original image easily. SD3 uses an image whose pixels all have the same color to derive that when the pixel count goes from $n$ to $m$, the shift should be $\sqrt{m/n}$. From 256² to 1024² the theoretical value is 4; the paper uses 3.
 
@@ -552,10 +552,10 @@ $$
 The code in Appendix A writes this idea in three forms:
 
 - **A direct shift**: SD3/SD3.5 use a fixed 3. FLUX at inference interpolates $\mu$ linearly in the token count (0.5 at 256 tokens, 1.15 at 4096 tokens, so $s$ goes from 1.65 to 3.16). Open-Sora 2.0 trains with $s=\text{res\_lin}(\text{tokens})\cdot\sqrt{T}$, which also counts the number of frames $T$. LTX-2 sets the logit mean from the total token count.
-- **Scaling up the noise**: JiT and SenseNova do not shift. They multiply the noise by a factor $c$: $(1-\sigma)x+c\,\sigma\epsilon$. Making the noise $c$ times larger multiplies $\sigma/(1-\sigma)$ by $c$, which in logit coordinates is a translation by $\ln c$, the same effect as shift $c$. SenseNova's released launch scripts use $c=\sqrt{L/64}$, where $L$ is the number of image tokens. Its base sampling distribution follows JiT: logit-normal(−0.8, 0.8) in JiT's direction ($t=1$ clean). At $L=4096$, $c=8$, which moves the logit mean another $\ln 8\approx2.08$ toward noise, to −2.88; in the drawn samples, the median fraction of clean image is only about 0.05. Unlike a shift, scaling the noise also changes the size of the network's input, so SenseNova adds an embedding that tells the network the current $c$.
+- **Scaling up the noise**: JiT and SenseNova do not shift. They multiply the noise by a factor $c$: $(1-\sigma)x+c\,\sigma\epsilon$. Making the noise $c$ times larger multiplies $\sigma/(1-\sigma)$ by $c$, which in logit coordinates is a translation by $\ln c$, so the sampling distribution is the same as with shift $c$. It also changes the loss weight, though; see Section 4.3. SenseNova's released launch scripts use $c=\sqrt{L/64}$, where $L$ is the number of image tokens. Its base sampling distribution follows JiT: logit-normal(−0.8, 0.8) in JiT's direction ($t=1$ clean). At $L=4096$, $c=8$, which moves the logit mean another $\ln 8\approx2.08$ toward noise, to −2.88; in the drawn samples, the median fraction of clean image is only about 0.05. Unlike a shift, scaling the noise also changes the size of the network's input, so SenseNova adds an embedding that tells the network the current $c$.
 - **Scaling $\sigma$**: for video, Cosmos-Predict2 multiplies EDM's $\sigma$ by $\sqrt{24}$, which works out to roughly a shift of 4.9.
 
-<details class="derive"><summary>Derivation: why the three forms are equivalent, and the numbers in the text</summary>
+<details class="derive"><summary>Derivation: why the three forms give the same sampling distribution, and the numbers in the text</summary>
 
 **FLUX's $\mu$.** By the derivation above, the dynamic shift is $s=e^\mu$: $e^{0.5}\approx1.65$ and $e^{1.15}\approx3.16$.
 
@@ -566,7 +566,7 @@ $$
 \sigma'=\frac{c\sigma}{1-\sigma+c\sigma},\quad 1-\sigma'=\frac{1-\sigma}{1-\sigma+c\sigma}.
 $$
 
-So the noise-scaled input is the standard path's input at $\sigma'$, times a constant $k$. Dividing the two gives $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$, and taking logs, $\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$, the same as shift $c$. The only difference is the extra overall scale $k$, which the network needs to know; that is why SenseNova adds a noise-scale embedding.
+So the noise-scaled input is the standard path's input at $\sigma'$, times a constant $k$. Dividing the two gives $\dfrac{\sigma'}{1-\sigma'}=c\cdot\dfrac{\sigma}{1-\sigma}$, and taking logs, $\operatorname{logit}\sigma'=\operatorname{logit}\sigma+\ln c$, the same as shift $c$. On the input side the only difference is the extra overall scale $k$; the difference in weight is covered in Section 4.3.
 
 **SenseNova's numbers.** In JiT's direction, $\operatorname{logit}t\sim\mathcal N(-0.8,0.8^2)$ with $t=1-\sigma$. Since $\operatorname{logit}(1-\sigma)=\ln\frac{1-\sigma}{\sigma}=-\operatorname{logit}\sigma$, we have $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$. Then move by $\ln c$ with $c=\sqrt{L/64}$:
 
@@ -580,6 +580,92 @@ So the noise-scaled input is the standard path's input at $\sigma'$, times a con
 Wan 2.2 takes this idea all the way with two expert networks (MoE): one handles the high-noise range and the other the low-noise range. The $\sigma$ axis is cut in two, and each expert trains only on its own side, which amounts to each expert using a truncated sampling distribution.
 
 This part is mostly experimental: the shape and parameters of the distribution are chosen by comparison experiments, and the derivations only tell you which direction to adjust and roughly by how much.
+
+### 4.3 How noise scaling differs from a shift: whether the weight moves too
+
+The previous section said that scaling the noise by $c$ and shift $c$ give the same sampling distribution. But checked against the four conditions of Section 2.2, they are not the same training: when the noise is scaled, the weight moves as well. Both columns below use the output form of JiT and SenseNova, where the network predicts x and the loss is computed on v. Weights are converted to ε-MSE:
+
+| | Shift $c$ | Noise ×$c$ |
+|---|---|---|
+| Sampling density $p(\lambda)$ | moves by $-2\ln c$ | moves by $-2\ln c$, the same |
+| Weight $w(\lambda)$ | stays, $(1+\sigma_e)^2$ | moves along, $(c+\sigma_e)^2$ |
+| Size of the network input | about 1 | changes with σ, up to $c$ |
+| Time given to the network | the shifted $\sigma'$, squeezed near 1 | the original σ, plus $c$ (SenseNova) |
+
+**Why design it this way: so that a given σ means the same thing at every resolution.** Take an image whose side is $c$ times longer, scale the noise by $c$ too, and average each $c\times c$ block. Averaging $c^2$ independent noise values shrinks their standard deviation to $1/c$, which exactly cancels the factor $c$. The averaged small image is exactly the input that low-resolution training sees at the same σ. So as far as the coarse structure of the image is concerned, the problem the model faces at σ = 0.7 is equally hard at 256² and at 2048².
+
+If the problem is equally hard, a recipe tuned at low resolution can be carried over as is: how σ is drawn, the loss weight, where $1/\sigma^2$ is clamped, the range the time embedding uses, and how inference steps are spaced all stay unchanged. JiT's appendix says just this: going from 256² to 512², the noise is multiplied by 2 in order to reuse the same recipe, and nothing else is changed. SenseNova applies the idea to one model trained on many resolutions at once. Each image gets its own $c$ from its token count, with $c=8$ at 2048².
+
+**Why the weight should move too.** The v-loss weight $1/\sigma^2$ is a compensation: the cleaner the input, the smaller the error on x, so the more it needs to be amplified (Section 2.1). Where it should amplify, and by how much, depends on when an input counts as clean. At a higher resolution the same $\sigma_e$ gives an image that is easier to make out, so that boundary moves. A shift moves the samples but not the weight. The samples are all pushed to around $\sigma'\approx1$, where $1/\sigma'^2$ is close to 1 everywhere, and the compensation mostly stops working. Take $c=8$ and the base distribution logit-normal(0.8, 0.8). The weight on the x error at three positions of the distribution is:
+
+| Position in the distribution | Original recipe at 256² | Shift 8 | Noise ×8 |
+|---|---|---|---|
+| Cleanest 5% mark | 7.2 | 1.46 | 7.2 |
+| Median | 2.1 | 1.12 | 2.1 |
+| Noisiest 5% mark | 1.26 | 1.03 | 1.26 |
+| Ratio between the two ends | 5.7× | 1.4× | 5.7× |
+
+After shift 8 the loss is still nominally computed on v, but in practice it is close to a plain MSE on x. JiT measured the difference between these two losses at 256² (both predicting x): FID is 10.14 with the loss on x and 8.62 with the loss on v. That experiment had no shift, so it only shows that this weight helps. It is not a measurement of the gap between the two methods.
+
+Conversely, to leave the network input alone, one can keep shift $c$ and multiply the v-loss by $\big(c(1-\sigma')+\sigma'\big)^2$. Then $p$ and $w$ both match noise scaling, and the only remaining differences are the network input and the time conditioning.
+
+<details class="derive"><summary>Derivation: block averaging, how the weight moves, and the numbers in the table</summary>
+
+Let the low-resolution training input be $(1-\sigma)x+\sigma\epsilon$. The high-resolution image has a side $c$ times longer, and we assume the low-resolution image is the high-resolution one averaged over $c\times c$ blocks.
+
+**Step 1: average the high-resolution input.** The high-resolution input is $z_i=(1-\sigma)x_i+c\,\sigma\epsilon_i$, where $i$ runs over the $c^2$ pixels of a block. Averaging gives
+
+$$
+\bar z=(1-\sigma)\,\bar x+c\,\sigma\,\bar\epsilon .
+$$
+
+$\bar\epsilon$ is the average of $c^2$ independent standard Gaussians, so its variance is $1/c^2$ and its standard deviation $1/c$. Hence $c\,\bar\epsilon$ is again a standard Gaussian; call it $\epsilon'$. So $\bar z=(1-\sigma)\bar x+\sigma\epsilon'$, which has the same distribution as the low-resolution training input at the same σ.
+
+**Step 2: split the loss into coarse structure and detail.** Let the error be $e_i=\hat x_i-x_i$ with block average $\bar e$. Write $e_i$ as $\bar e+(e_i-\bar e)$ and square it. The cross term $2\bar e\,(e_i-\bar e)$ averages to 0 over $i$, so
+
+$$
+\frac{1}{c^2}\sum_i e_i^2=\bar e^2+\frac{1}{c^2}\sum_i(e_i-\bar e)^2 .
+$$
+
+The first term is the error on the coarse structure and the second the error on the detail. By Step 1, if the network uses only $\bar z$ to estimate $\bar x$, the first term equals the low-resolution error at the same σ; call it $E(\sigma)$. The distribution of σ is the same and the weight is $1/\sigma^2$ in both cases, so this part's contribution to the objective, $p(\sigma)\,E(\sigma)/\sigma^2$, is also the same everywhere.
+
+**Step 3: use a shift instead.** By Section 4.2, the same amount of information sits at $\sigma'=\dfrac{c\sigma}{1-\sigma+c\sigma}$ on the standard path. The error is still $E(\sigma)$, but the weight the code applies becomes $1/\sigma'^2$. Write the two weights in the same form:
+
+$$
+\frac{1}{\sigma^2}=\Big(1+\frac{1-\sigma}{\sigma}\Big)^2,\qquad
+\frac{1}{\sigma'^2}=\Big(\frac{1-\sigma+c\sigma}{c\sigma}\Big)^2=\Big(1+\frac1c\cdot\frac{1-\sigma}{\sigma}\Big)^2 .
+$$
+
+The larger $c$ is, the closer the second expression gets to 1, i.e. to an MSE on x.
+
+**Step 4: the numbers in the table.** $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$. The 5% and 95% points of a normal distribution lie $1.645\times0.8=1.316$ on either side of the mean, so the three logits are −0.516, 0.8 and 2.116.
+
+- Without a shift: $\sigma=\operatorname{sigmoid}(\cdot)=0.374,\ 0.690,\ 0.892$ and $1/\sigma^2=7.2,\ 2.1,\ 1.26$. With noise ×8 the distribution of σ does not change, so the numbers are the same.
+- Shift 8: each logit gains $\ln8=2.079$, giving 1.563, 2.879 and 4.195, so $\sigma'=0.827,\ 0.947,\ 0.985$ and $1/\sigma'^2=1.46,\ 1.12,\ 1.03$.
+
+**Step 5: convert to ε-MSE.** With noise ×$c$, dividing the input by $1-\sigma$ gives $x+\frac{c\sigma}{1-\sigma}\epsilon$, so $\sigma_e=\frac{c\sigma}{1-\sigma}$, which solves to $\sigma=\frac{\sigma_e}{c+\sigma_e}$. Section 2.2 derived $\|\hat x-x\|^2=\sigma_e^2\|\hat\epsilon-\epsilon\|^2$. Multiplying both sides by $1/\sigma^2=\big(\frac{c+\sigma_e}{\sigma_e}\big)^2$ gives the weight $(c+\sigma_e)^2$. Setting $c=1$ recovers standard flow's $(1+\sigma_e)^2$. Also, $(c+\sigma_e)^2=c^2(1+\sigma_e/c)^2$. The factor $c^2$ is a constant and the rest depends only on $\sigma_e/c$, so this is the original weight moved by $\ln c$ in $\ln\sigma_e$, which is $-2\ln c$ in λ.
+
+**Step 6: add the missing weight to a shift.** The missing factor is $\dfrac{1/\sigma^2}{1/\sigma'^2}=\Big(\dfrac{\sigma'}{\sigma}\Big)^2=\Big(\dfrac{c}{1-\sigma+c\sigma}\Big)^2$. The code only has $\sigma'$, so it must be written as a function of $\sigma'$. By Section 4.2, $1-\sigma'=\dfrac{1-\sigma}{1-\sigma+c\sigma}$, hence
+
+$$
+c(1-\sigma')+\sigma'=\frac{c(1-\sigma)+c\sigma}{1-\sigma+c\sigma}=\frac{c}{1-\sigma+c\sigma},
+$$
+
+which is exactly the square root of the missing factor.
+
+</details>
+
+The figure below is the same tool as in Section 2.2, with these two setups already selected. The two sampling curves on the top left overlap; the objectives on the top right do not.
+
+<div class="tw-mount" data-widget="equiv" data-preset="noise"></div>
+
+The method also has costs, and parts that have not been tested:
+
+- **"Equally hard" only holds for coarse structure.** The extra detail of a high-resolution image does not exist in the low-resolution one, and it can only be learned when the noise is fairly small. Both methods push samples away from there: samples with $\sigma_e<1$ (noise weaker than signal, taking $\sigma_d=1$) are 16% of the base distribution but only about 0.016% at $c=8$. Noise scaling has a larger weight in this range (about 20 times that of the shift at $\sigma_e=1$), which makes up for some of it, but with so few samples the gradient is very noisy (Section 5).
+- **The size of the network input is no longer fixed.** At $c=8$ the input's standard deviation varies between about 1 and 8, and the code does not normalize it. JiT trains a separate model for each resolution, so $c$ is a constant and the network does not need to be told. SenseNova mixes resolutions in one model, where the same σ with a different $c$ means a different amount of noise, so it adds a noise-scale embedding.
+- **There is no direct comparison.** The reason both papers give is to keep the signal-to-noise ratio consistent across resolutions. That the weight moves too is something I derived from their formulas. I did not find a comparison of noise ×$c$ against shift $c$ in either paper, so I don't know how much it helps in practice.
+
+Making the noise larger relative to the image is not a new idea. Chen (2023) multiplies the image by a factor below 1, which has the same effect, and finds that the best factor gets smaller as resolution grows. The difference is that they normalize the input to unit variance before passing it to the network.
 
 ## 5. The real difference between the two: gradient fluctuation
 
@@ -924,7 +1010,7 @@ Looking back over the history, the field has kept moving from changing weights t
 1. **Convert to one quantity before reading a weight.** Write every loss as "error on v × some factor", then decide whether the factor is a real weight, a plain conversion, or the two canceling.
 2. **To learn more at some noise levels, change the sampling.** With weights, only ESS of the batch is really doing work. Use weights only to align loss sizes, and give them a cap, like JiT's clamp or Min-SNR's limit.
 3. **Don't let sampling and weights pull in opposite directions on the same noise levels.** If you need both, multiply them, normalize the product into one distribution $p\cdot w/Z$, and draw from that directly.
-4. **A shift is a translation of the logit mean.** When adapting to resolution and frame count, a shift, scaling the noise, and scaling $\sigma$ all have the same effect. Pick one; don't stack them.
+4. **A shift is a translation of the logit mean.** When adapting to resolution and frame count, a shift, scaling the noise, and scaling $\sigma$ all give the same sampling distribution. Pick one; don't stack them. Scaling the noise also moves the weight along (Section 4.3).
 5. **Check the time direction and confirm the shift actually takes effect.** Neither bug in Section 7 raises an error; they just quietly change the distribution used for training.
 6. **Under Adam, watch for $\hat v$ being pushed up by large gradients.** If the weight differs a lot across noise levels, consider lowering $\beta_2$, or switch to sampling.
 
@@ -1015,6 +1101,7 @@ In their own direction (t=1 clean), JiT and SenseNova write the sampling distrib
 - Kingma, D. P., Salimans, T., Poole, B. & Ho, J. (2021). *Variational Diffusion Models*. NeurIPS 2021. arXiv:2107.00630.
 - Choi, J. et al. (2022). *Perception Prioritized Training of Diffusion Models*. CVPR 2022. arXiv:2204.00227.
 - Karras, T., Aittala, M., Aila, T. & Laine, S. (2022). *Elucidating the Design Space of Diffusion-Based Generative Models*. NeurIPS 2022. arXiv:2206.00364.
+- Chen, T. (2023). *On the Importance of Noise Scheduling for Diffusion Models*. arXiv:2301.10972.
 - Hang, T. et al. (2023). *Efficient Diffusion Training via Min-SNR Weighting Strategy*. ICCV 2023. arXiv:2303.09556.
 - Kingma, D. P. & Gao, R. (2023). *Understanding Diffusion Objectives as the ELBO with Simple Data Augmentation*. NeurIPS 2023. arXiv:2303.00848.
 - Karras, T. et al. (2024). *Analyzing and Improving the Training Dynamics of Diffusion Models*. CVPR 2024. arXiv:2312.02696.
