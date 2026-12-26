@@ -4,7 +4,9 @@ title: "DiT 的多机多卡训练：计算怎么切，状态怎么存"
 description: "从 DP、ZeRO / FSDP 讲到 TP、序列并行、PP 和 EP：每种方法切了什么、要传多少数据，以及视频 DiT 为什么常用 FSDP 加序列并行。"
 ---
 
-视频 DiT 越做越大，单张 GPU 已经放不下一次训练。以 14B 的模型为例，参数、梯度和 Adam 的状态加起来约 225 GB，而一张常见的训练卡只有 80 GB 显存。视频还会带来很长的序列：[Wan Team 2025](https://arxiv.org/abs/2503.20314) 给出的数字是，序列有 100 万个 token、每次只训一个样本时，14B DiT 的中间激活超过 8 TB。
+视频 DiT 越做越大，单张 GPU 已经放不下一次训练。以 14B 的模型为例，参数、梯度和 Adam 的状态加起来约 225 GB（140.5 亿个参数 × 每个参数 16 字节：参数、梯度、Adam 的两个动量各一个 FP32，各 4 字节），而一张常见的训练卡只有 80 GB 显存。
+
+视频还会带来很长的序列。DiT 先把视频压缩成 latent，再切成小块，每块是一个 token，然后把所有时刻、所有位置的 token 排成一条序列。Wan 的一个 token 对应约 4 帧、每帧 16×16 像素，所以一段 5 秒的 720p 视频就有约 7.6 万个 token（[算法见下](#一段视频有多少个-token)）。[Wan Team 2025](https://arxiv.org/abs/2503.20314) 给出的数字是，序列有 100 万个 token、每次只训一个样本时，14B DiT 的中间激活超过 8 TB。
 
 这篇文章整理多机多卡训练的几类方法。前半部分讲**状态怎么存**，也就是参数、梯度和优化器状态如何分摊到各张卡上；后半部分讲**计算怎么切**，也就是几张卡如何合作算一个样本。最后用 Wan 14B 的真实尺寸比较各种方法的通信量，看看它为什么选 FSDP 加序列并行，而没有用 LLM 训练里常见的张量并行。
 
@@ -22,10 +24,22 @@ description: "从 DP、ZeRO / FSDP 讲到 TP、序列并行、PP 和 EP：每种
 
 </div>
 
-文中的数字都来自同一个例子：Wan2.1 的文生视频 14B，生成 81 帧 720p 视频。它有 40 层、40 个 attention head，$H=5120$，FFN 宽度 13824（[官方配置](https://github.com/Wan-Video/Wan2.1/blob/main/wan/configs/wan_t2v_14B.py)）。视频经过 VAE 压缩和切块，得到 $S=21\times45\times80=75{,}600$ 个 token。由此可以算出两个后面反复用到的数：
+### 一段视频有多少个 token
+
+文中的数字都来自同一个例子：Wan2.1 的文生视频 14B，生成 81 帧 720p 视频。它有 40 层、40 个 attention head，$H=5120$，FFN 宽度 13824（[官方配置](https://github.com/Wan-Video/Wan2.1/blob/main/wan/configs/wan_t2v_14B.py)）。
+
+视频变成序列要经过两步。VAE 把时间压缩 4 倍、高和宽各压缩 8 倍，其中第一帧单独编码；之后每 $2\times2$ 个 latent 位置合成一个 token。所以高和宽一共缩小 16 倍：
+
+$$
+S=\underbrace{\left(\frac{81-1}{4}+1\right)}_{\text{时间：}21}\times\underbrace{\frac{720}{16}}_{\text{高：}45}\times\underbrace{\frac{1280}{16}}_{\text{宽：}80}=75{,}600 .
+$$
+
+每个时刻有 $45\times80=3600$ 个 token。照这个算法，100 万个 token 约等于 $10^6/3600\approx278$ 个时刻，也就是约 1100 帧，按 16 帧每秒是将近 70 秒的 720p 视频。Wan 报告没有说明 100 万对应什么视频，这里只是按它的压缩比折算，方便感受长度。
+
+由此可以算出两个后面反复用到的数：
 
 - 一份激活：$M=2\times75{,}600\times5120$ 字节，约 **774 MB**。
-- 一层的参数：$P\approx3.51\times10^8$ 个，BF16 下约 **703 MB**。
+- 一层的参数：$P\approx3.51\times10^8$ 个，BF16 下约 **703 MB**。40 层合计约 $1.405\times10^{10}$ 个，也就是开头的 140.5 亿。
 
 这里 1 GB 按 $10^9$ 字节算。
 
@@ -43,8 +57,8 @@ description: "从 DP、ZeRO / FSDP 讲到 TP、序列并行、PP 和 EP：每种
 假设 GPU 0 上是 $[1,2]$，GPU 1 上是 $[3,4]$。All-reduce 之后，两张卡都是 $[4,6]$。Reduce-scatter 之后，GPU 0 只有 $4$，GPU 1 只有 $6$。如果再做一次 all-gather，两张卡又都变成 $[4,6]$。
 
 <figure>
-<img src="/figures/dd-collectives.svg" alt="两张卡上的三种通信。All-reduce：[1,2] 和 [3,4] 变成两份 [4,6]。Reduce-scatter：变成 GPU 0 上的 4 和 GPU 1 上的 6。All-gather：4 和 6 变成两份 [4,6]。" width="520" height="330" loading="lazy" style="max-width:520px;margin:auto" />
-<figcaption>图 1. 两张卡上的三种通信。先做 reduce-scatter，再做 all-gather，结果和一次 all-reduce 相同。</figcaption>
+<img src="/figures/dd-collectives.svg?v=2" alt="两张卡上的三种通信。All-reduce：[1,2] 和 [3,4] 变成两份 [4,6]。Reduce-scatter：变成 GPU 0 上的 4 和 GPU 1 上的 6。All-gather：4 和 6 变成两份 [4,6]。" width="480" height="400" style="max-width:480px;margin:auto" />
+<figcaption>图 1. 两张卡上的三种通信，虚线格表示这张卡上没有这个数。先做 reduce-scatter，再做 all-gather，结果和一次 all-reduce 相同。</figcaption>
 </figure>
 
 所以 all-reduce 可以拆成两步：
@@ -61,7 +75,7 @@ $$
 
 **数据并行**（data parallelism，**DP**）在每张卡上放一份完整的模型，各算各的样本。反向结束后，用 all-reduce 对梯度求平均，再各自更新。各卡的初始参数相同，每步用的梯度也相同，所以更新后的参数仍然相同。
 
-DP 每步只同步一次梯度，通信很少。它的问题是状态有大量重复：Adam 训练时，参数、梯度和两个动量都用 FP32 存，每个参数要 16 字节，14B 模型就是约 225 GB。加多少张卡，每张卡上的这个数都不会变。
+DP 每步只同步一次梯度，通信很少。它的问题是状态有大量重复：Adam 训练时，参数、梯度和两个动量都用 FP32 存，每个参数要 $4\times4=16$ 字节，14B 模型就是 $1.405\times10^{10}\times16$ 字节，约 225 GB。加多少张卡，每张卡上的这个数都不会变。
 
 ### ZeRO
 
@@ -72,8 +86,8 @@ DP 每步只同步一次梯度，通信很少。它的问题是状态有大量�
 - **ZeRO-3**：再分参数。
 
 <figure>
-<img src="/figures/dd-zero.svg" alt="两张卡、参数分成 A 和 B 两片。DDP：两张卡都存完整的参数、梯度和优化器状态。ZeRO-1：优化器状态各存一片。ZeRO-2：梯度也各存一片。ZeRO-3：参数也各存一片。" width="520" height="350" loading="lazy" style="max-width:520px;margin:auto" />
-<figcaption>图 2. 两张卡上长期保存的内容，每组的上面一行是 GPU 0，下面一行是 GPU 1。</figcaption>
+<img src="/figures/dd-zero.svg?v=2" alt="两张卡、参数分成 A 和 B 两片。DDP：两张卡都存完整的参数、梯度和优化器状态。ZeRO-1：优化器状态各存一片。ZeRO-2：梯度也各存一片。ZeRO-3：参数也各存一片。" width="520" height="350" style="max-width:520px;margin:auto" />
+<figcaption>图 2. 两张卡上长期保存的内容，每组的上面一行是 GPU 0，下面一行是 GPU 1，虚线格表示没有保存。</figcaption>
 </figure>
 
 用两张卡走一遍。把参数分成 $A$、$B$ 两片，GPU 0 负责 $A$，GPU 1 负责 $B$。
@@ -120,7 +134,7 @@ Transformer 训练里常见的做法是每层存一个输入，反向时重算�
 激活的形状是 $[B,S,H]$。DP 切的是 $B$。剩下的选择是切 $H$、切 $S$，或者按层、按专家切。
 
 <figure>
-<img src="/figures/dd-holds.svg" alt="四种方法下，4 张卡中的一张持有什么。DP：参数和激活都是完整的。FSDP：平时存四分之一参数，计算时用完整参数，激活完整。TP：参数始终只有四分之一，激活按向量维度切成四分之一。SP：参数完整，激活按 token 切成四分之一。" width="460" height="420" loading="lazy" style="max-width:480px;margin:auto" />
+<img src="/figures/dd-holds.svg" alt="四种方法下，4 张卡中的一张持有什么。DP：参数和激活都是完整的。FSDP：平时存四分之一参数，计算时用完整参数，激活完整。TP：参数始终只有四分之一，激活按向量维度切成四分之一。SP：参数完整，激活按 token 切成四分之一。" width="460" height="420" style="max-width:480px;margin:auto" />
 <figcaption>图 3. 用 4 张卡时，其中一张卡持有的内容（蓝色）。TP 一行的激活指层内部的中间结果，层与层之间会重新变回完整的。DP 和 FSDP 的激活虽然完整，但每张卡是不同的样本。</figcaption>
 </figure>
 
@@ -140,7 +154,7 @@ $$
 GPU 0 只能算出 $x_1W_1$，GPU 1 只能算出 $x_2W_2$。它们的形状和最终输出一样，但都只是**部分和**，必须用 all-reduce 加起来才是正确的结果。这和 all-gather 不同：all-gather 拼接的是已经算对的片段，这里每个位置的数都还没有算完。
 
 <figure>
-<img src="/figures/dd-tp.svg" alt="GPU 0 用 1 乘 [1,0]，得到 [1,0]。GPU 1 用 2 乘 [3,1]，得到 [6,2]。All-reduce 相加后，两张卡都得到 [7,2]。" width="520" height="250" loading="lazy" style="max-width:520px;margin:auto" />
+<img src="/figures/dd-tp.svg?v=2" alt="GPU 0 用 1 乘 [1,0]，得到 [1,0]。GPU 1 用 2 乘 [3,1]，得到 [6,2]。All-reduce 相加后，两张卡都得到 [7,2]。" width="520" height="250" style="max-width:520px;margin:auto" />
 <figcaption>图 4. 第二个矩阵按输入切，x = [1, 2]，W 的两行是 [1, 0] 和 [3, 1]。每张卡先得到部分和，相加后才是 xW = [7, 2]。</figcaption>
 </figure>
 
@@ -155,7 +169,7 @@ Wan 的每层有 self-attention、cross-attention 和 FFN 三个模块，每个�
 ***Ulysses***（[Jacobs et al. 2023](https://arxiv.org/abs/2309.14509)）利用了不同 head 之间互不依赖这一点。进 attention 之前，它用 all-to-all 把“部分 token、全部 head”换成“全部 token、部分 head”。每张卡独立算完自己那几个 head，再换回来。限制是卡数要能整除 head 数。
 
 <figure>
-<img src="/figures/dd-ulysses.svg" alt="左边的方格按行上色：attention 之外，每张卡持有一部分 token 的全部 head。经过 All-to-All，右边的方格按列上色：attention 之内，每张卡持有全部 token 的一部分 head。" width="500" height="280" loading="lazy" style="max-width:560px;margin:auto" />
+<img src="/figures/dd-ulysses.svg" alt="左边的方格按行上色：attention 之外，每张卡持有一部分 token 的全部 head。经过 All-to-All，右边的方格按列上色：attention 之内，每张卡持有全部 token 的一部分 head。" width="500" height="280" style="max-width:560px;margin:auto" />
 <figcaption>图 5. Ulysses 只换了数据的切法，没有把数据复制成多份。</figcaption>
 </figure>
 
@@ -174,7 +188,7 @@ $$
 $$
 
 <figure>
-<img src="/figures/dd-pp.svg" alt="4 段流水线。只有 1 个小批次时，每个时刻只有一张卡在工作，75% 的格子空着。有 8 个小批次时，只有开头和结尾空着，占 27%。" width="520" height="330" loading="lazy" style="max-width:520px;margin:auto" />
+<img src="/figures/dd-pp.svg" alt="4 段流水线。只有 1 个小批次时，每个时刻只有一张卡在工作，75% 的格子空着。有 8 个小批次时，只有开头和结尾空着，占 27%。" width="520" height="330" style="max-width:520px;margin:auto" />
 <figcaption>图 6. 4 段流水线的前向，方格里的数字是小批次的编号，灰色表示空闲。</figcaption>
 </figure>
 
@@ -219,7 +233,7 @@ $$
 代入 $M=774$ MB、$p=8$、$N=32$：
 
 <figure>
-<img src="/figures/dd-bytes.svg" alt="每层一次前向，每张卡发送的数据量：TP 8 张卡 4.06 GB，Ring 8 张卡 1.35 GB，FSDP 32 张卡 0.68 GB，Ulysses 8 张卡 0.34 GB。" width="480" height="214" loading="lazy" style="max-width:560px;margin:auto" />
+<img src="/figures/dd-bytes.svg" alt="每层一次前向，每张卡发送的数据量：TP 8 张卡 4.06 GB，Ring 8 张卡 1.35 GB，FSDP 32 张卡 0.68 GB，Ulysses 8 张卡 0.34 GB。" width="480" height="214" style="max-width:560px;margin:auto" />
 <figcaption>图 7. Wan 14B 的一层做一次前向，每张卡发出的数据量。按上面的公式算出，不是实测，也没有考虑通信能否和计算重叠。</figcaption>
 </figure>
 
