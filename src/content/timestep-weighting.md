@@ -663,9 +663,77 @@ The method also has costs, and parts that have not been tested:
 
 - **"Equally hard" only holds for coarse structure.** The extra detail of a high-resolution image does not exist in the low-resolution one, and it can only be learned when the noise is fairly small. Both methods push samples away from there: samples with $\sigma_e<1$ (noise weaker than signal, taking $\sigma_d=1$) are 16% of the base distribution but only about 0.016% at $c=8$. Noise scaling has a larger weight in this range (about 20 times that of the shift at $\sigma_e=1$), which makes up for some of it, but with so few samples the gradient is very noisy (Section 5).
 - **The size of the network input is no longer fixed.** At $c=8$ the input's standard deviation varies between about 1 and 8, and the code does not normalize it. JiT trains a separate model for each resolution, so $c$ is a constant and the network does not need to be told. SenseNova mixes resolutions in one model, where the same σ with a different $c$ means a different amount of noise, so it adds a noise-scale embedding.
-- **There is no direct comparison.** The reason both papers give is to keep the signal-to-noise ratio consistent across resolutions. That the weight moves too is something I derived from their formulas. I did not find a comparison of noise ×$c$ against shift $c$ in either paper, so I don't know how much it helps in practice.
+- **The papers contain no direct comparison.** The reason both papers give is to keep the signal-to-noise ratio consistent across resolutions. That the weight moves too is something I derived from their formulas. I did not find a comparison of noise ×$c$ against shift $c$ in either paper, so I don't know how much it helps in a large model. Section 4.4 is a small comparison of my own.
 
 Making the noise larger relative to the image is not a new idea. Chen (2023) multiplies the image by a factor below 1, which has the same effect, and finds that the best factor gets smaller as resolution grows. The difference is that they normalize the input to unit variance before passing it to the network.
+
+### 4.4 A controlled comparison: shift 8 against noise ×8
+
+Section 4.3 only shows that the two methods weight the loss differently, not how much that matters. I found no existing comparison, so I ran a small one. The result first: **shift 8 and noise ×8 did not separate reliably. The weight that moves with the noise does make predictions at low noise more accurate, but when sampling runs all the way down, that gain does not always survive.**
+
+**Data.** A 64×64 canvas is split into 2×2 cells, each holding one coloured MNIST digit, and diagonal cells share a colour. This puts two layers of information in the image: the mean colour of each 8×8 block is the coarse structure (where there is colour and how colours pair up), and the strokes are the detail. $c=8$ is exactly the ratio between the canvas side, 64, and its side after block averaging, 8.
+
+**Arms.** The two methods differ in two places: the network input (together with the time), and the weight on the x error. Comparing only the two methods would not tell us which place causes a difference, so I separate them and test all four combinations:
+
+| Arm | Network input | Weight on the x error | Why it is included |
+|---|---|---|---|
+| S | shift: $(1-\sigma')x+\sigma'\epsilon$ | $1/\sigma'^2$ | plain shift 8 |
+| N | scaled noise: $(1-\sigma)x+8\sigma\epsilon$ | $1/\sigma^2$ | what JiT and SenseNova do |
+| SW | shift | $1/\sigma^2$ | a shift plus the weight from Section 4.3; differs from S only in the weight |
+| NW | scaled noise | $1/\sigma'^2$ | N without the weight that moves along; differs from N only in the weight |
+
+For a given seed, all four arms share the same initial parameters, images, noise and σ, so they can be compared pair by pair.
+
+<div class="setup">
+
+A pixel-space DiT (about 7.5M parameters) that predicts x; batch 256, 15,000 steps, Adam, 3 seeds per arm. Each arm uses the learning rate that did best in its own 5,000-step pilot: 2e-3 for S and SW, 3e-3 for N and NW. The main metric is the **detail distance**: a digit classifier extracts features, and the feature distributions of generated and real images are compared with the same formula as FID. Lower is better; real against real gives 4.3. The code, the predictions written before the runs, and all numbers are in `experiments/shift_vs_noise/`.
+
+</div>
+
+<details class="derive"><summary>Full experimental settings</summary>
+
+| Item | Setting |
+|---|---|
+| Distribution of σ | $\operatorname{logit}\sigma\sim\mathcal N(0.8,0.8^2)$, as in JiT and SenseNova; $\sigma'=\frac{8\sigma}{1-\sigma+8\sigma}$ |
+| Weight | $1/\sigma^2$ or $1/\sigma'^2$, with the σ in the denominator clamped at 0.05 from below; then divided by its own mean, so every arm has mean weight 1 |
+| Model | DiT, width 256, 6 layers, 4 attention heads, 8×8 patches, 64 tokens |
+| Optimization | Adam, $\beta=(0.9,0.95)$, 500 warmup steps, constant learning rate afterwards; EMA 0.9995 |
+| Learning rate pilot | 1e-4, 3e-4, 1e-3, 2e-3, 3e-3, seed 0, 5,000 steps; N and NW were best at the upper end, so 5e-3 was added, where N diverged |
+| Sampling | Euler, σ from 1 to 0 in 50 or 200 equal steps; the same starting noise for all arms |
+| Evaluation | 10,000 images each time; the classifier is 98.4% accurate on digits and 100% on colours |
+
+</details>
+
+**Where sampling ends matters a lot.** The last Euler step returns the network's prediction of x at the last nonzero noise level. With 50 steps that is $\sigma_e=0.16$, where training almost never went: out of about 3.84 million samples in the whole run, the expected number with $\sigma_e<0.3$ is 0.6. In the pilot, 200 steps were often worse than 50, so before the main runs I added a second metric: take 200 steps, but on reaching $\sigma_e\approx1$ output the predicted x directly. After seeing the main results I also measured stopping at $\sigma_e\approx0.3$; that column is post hoc.
+
+| Arm | 50 steps, all the way (main metric) | Stop at $\sigma_e\approx1$ | Stop at $\sigma_e\approx0.3$ (post hoc) |
+|---|---|---|---|
+| S | 201 / 325 / 205 | 199 / 298 / 224 | 161 / 307 / 172 |
+| N | 277 / 291 / 343 | 277 / 269 / 226 | 259 / 243 / 293 |
+| SW | 548 / 644 / 201 | 184 / 278 / 210 | 152 / 242 / 151 |
+| NW | 491 / 319 / 304 | 290 / 367 / 318 | 318 / 293 / 296 |
+
+The table shows the detail distance for seeds 0, 1 and 2 in that order. The standard set before the main runs: a difference counts as clear only if all 3 seeds agree in direction in both of the first two columns.
+
+**S against N: no reliable difference.** In all three columns S wins on two seeds and loses on one. Changing the seed alone can move an arm by more than a hundred, so 3 seeds cannot resolve anything smaller.
+
+**The weight: more accurate at low noise, but short of that standard.** S against SW, and NW against N, differ only in the weight and use the same learning rate:
+
+- **Single-step predictions are better.** At $\sigma_e=1$ the arm with $1/\sigma^2$ has the lower detail error in all 6 pairs, by 6% to 14%. At $\sigma_e=3$ the gap is at most 4%, and from the median of the distribution upwards there is no visible gap. This agrees with the derivation: the extra weight in $1/\sigma^2$ is all at the low-noise end.
+- **Generation is better too when sampling stops early.** Stopping at $\sigma_e\approx1$, all 6 pairs are better, by 5% to 29%. Stopping at 0.3, all 6 are again better.
+- **It does not hold when sampling goes all the way.** Only 3 of the 6 pairs are better, and for seeds 0 and 1 the detail distance of SW is 2.7 and 2 times that of S. Before the runs I predicted that N and SW would do better; the main metric does not support that.
+
+**Why SW gets worse when sampling goes all the way.** Measuring the prediction error at each noise level directly, seed 0 of SW starts to break down from $\sigma_e\approx0.16$ and seed 1 from 0.04. At 0.04 their total errors are 33 and 14 times those of S. Seed 2 is completely normal, and the other three arms do not break down; only S shows small rises in error. None of the four arms has training samples there, so the lack of training is only a precondition; it does not explain why only SW breaks. Seed 1 has another mismatch: 50-step sampling ends at 0.16, where the error measured on noised real images is normal, yet its samples are poor. I have not found the cause of either.
+
+**The input: no conclusion.** At equal weight, most pairs in the two early-stopping columns favour the shift input, but not all of them. The shift-input arms also use a learning rate of 2e-3 and the scaled-noise arms 3e-3, so the effect of the learning rate is mixed in.
+
+**What to do with this:**
+
+- This experiment gives no reason to replace a shift with noise scaling for the sake of quality, or the other way round. The practical benefit of noise scaling is the one in Section 4.3: the recipe does not need retuning.
+- If you want that weight, you can add it to a shift directly, but check whether the last sampling steps land at low noise levels that training never reached. There you can stop early, or mix a few low-noise samples into training. I have not tried the second option.
+- Stopping early has a cost as well. Stopping at $\sigma_e\approx1$ makes the digits less legible for every seed of S, N and NW: the fraction the classifier is confident about drops by about 0.07 on average. I did not record this for stopping at 0.3.
+
+**Limitations.** The model is small, the images are synthetic, each model is trained at one resolution, and there is no VAE. Even the best detail distance is about 150, still far from the 4.3 of real images. So this experiment cannot say how much SenseNova gains from noise scaling at 2048².
 
 ## 5. The real difference between the two: gradient fluctuation
 
@@ -1010,7 +1078,7 @@ Looking back over the history, the field has kept moving from changing weights t
 1. **Convert to one quantity before reading a weight.** Write every loss as "error on v × some factor", then decide whether the factor is a real weight, a plain conversion, or the two canceling.
 2. **To learn more at some noise levels, change the sampling.** With weights, only ESS of the batch is really doing work. Use weights only to align loss sizes, and give them a cap, like JiT's clamp or Min-SNR's limit.
 3. **Don't let sampling and weights pull in opposite directions on the same noise levels.** If you need both, multiply them, normalize the product into one distribution $p\cdot w/Z$, and draw from that directly.
-4. **A shift is a translation of the logit mean.** When adapting to resolution and frame count, a shift, scaling the noise, and scaling $\sigma$ all give the same sampling distribution. Pick one; don't stack them. Scaling the noise also moves the weight along (Section 4.3).
+4. **A shift is a translation of the logit mean.** When adapting to resolution and frame count, a shift, scaling the noise, and scaling $\sigma$ all give the same sampling distribution. Pick one; don't stack them. Scaling the noise also moves the weight along (Section 4.3), although in a small experiment it did not separate reliably from a shift (Section 4.4).
 5. **Check the time direction and confirm the shift actually takes effect.** Neither bug in Section 7 raises an error; they just quietly change the distribution used for training.
 6. **Under Adam, watch for $\hat v$ being pushed up by large gradients.** If the weight differs a lot across noise levels, consider lowering $\beta_2$, or switch to sampling.
 
