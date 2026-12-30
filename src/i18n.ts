@@ -21,22 +21,22 @@ export const ui = {
 
 export const langLabel: Record<Lang, string> = { en: 'EN', zh: '中文' };
 
-// Homepage sections, in order. Learning explains existing work; Research holds my own questions and experiments.
-export type Section = 'learning' | 'research';
+// Homepage sections, in order, by topic.
+export type Section = 'rl' | 'deep-learning';
 export const sections: { id: Section; title: string; description: string }[] = [
-  { id: 'learning', title: 'Learning', description: 'Explanations of existing methods and systems.' },
-  { id: 'research', title: 'Research', description: 'My own questions, answered with derivations and experiments.' },
+  { id: 'rl', title: 'RL Series', description: 'Rewards, judges, and reinforcement learning for generative models.' },
+  { id: 'deep-learning', title: 'Deep Learning Series', description: 'Diffusion models, training systems, and optimization.' },
 ];
 
 // Order within a section. `file` is the markdown name in src/content/ (English) and src/content/zh/ (Chinese).
 export const posts: { slug: string; file: string; section: Section }[] = [
-  { slug: 'joint-vs-cascaded-generation', file: 'joint-vs-cascaded', section: 'learning' },
-  { slug: 'distributed-dit-training', file: 'distributed-dit', section: 'learning' },
-  { slug: 'judge-rl-data', file: 'judge-rl-data', section: 'learning' },
-  { slug: 'understanding-optimizers-through-norms', file: 'norms', section: 'learning' },
-  { slug: 'what-cfg-amplifies', file: 'cfg', section: 'learning' },
-  { slug: 'when-the-reward-model-lies', file: 'reward-noise', section: 'research' },
-  { slug: 'timestep-or-loss-weighting', file: 'timestep-weighting', section: 'research' },
+  { slug: 'judge-rl-data', file: 'judge-rl-data', section: 'rl' },
+  { slug: 'when-the-reward-model-lies', file: 'reward-noise', section: 'rl' },
+  { slug: 'joint-vs-cascaded-generation', file: 'joint-vs-cascaded', section: 'deep-learning' },
+  { slug: 'distributed-dit-training', file: 'distributed-dit', section: 'deep-learning' },
+  { slug: 'understanding-optimizers-through-norms', file: 'norms', section: 'deep-learning' },
+  { slug: 'what-cfg-amplifies', file: 'cfg', section: 'deep-learning' },
+  { slug: 'timestep-or-loss-weighting', file: 'timestep-weighting', section: 'deep-learning' },
 ];
 
 export const homeHref = '/';
