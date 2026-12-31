@@ -22,24 +22,36 @@ $$
 x_\sigma=(1-\sigma)\,x+\sigma\,\epsilon .
 $$
 
-训练的总 loss 由三样东西决定：
+网络看着 $x_\sigma$ 去预测 $v=\epsilon-x$，记它的输出为 $\hat v$。一次训练抽一张图 $x$、一份噪声 $\epsilon$ 和一个 $\sigma$，算出一个 loss：
 
 $$
-\mathcal L=\int \underbrace{p(\sigma)}_{\text{抽到的概率}}\;\underbrace{w(\sigma)}_{\text{loss 权重}}\;\underbrace{\ell(\sigma)}_{\text{平均 loss}}\;d\sigma .
+w(\sigma)\,\big\|\hat v-v\big\|^2 .
 $$
 
-其中 $\ell(\sigma)$ 是固定 $\sigma$、对所有图像和噪声取平均的 loss。Timestep reweighting 改 $p$，loss reweighting 改 $w$。
+$\sigma$ 从抽样分布 $p(\sigma)$ 里抽，$w(\sigma)$ 是乘在 loss 上的权重。Timestep reweighting 改 $p$，loss reweighting 改 $w$。
 
 ## 2. 让每个 timestep 的 loss 差不多大
 
-这里要差不多大的是 $w(\sigma)\,\ell(\sigma)$，也就是乘完权重之后的平均 loss。
+先说清楚比的是什么。固定一个 timestep，比如 $\sigma=0.5$，换很多张图、很多份噪声，每次都会算出一个 loss。假设四次分别是 0.8、1.2、0.9、1.1，平均下来是 1.0，这就是 $\sigma=0.5$ 的**平均 loss**。写成公式，就是固定 $\sigma$，对图像和噪声取平均：
 
-所有 timestep 共用一个网络。假设 $\sigma=0.9$ 的 loss 是 $\sigma=0.1$ 的 100 倍，那么前者只要降低 1%，就抵得上后者全部降到 0。训练自然只顾 $\sigma=0.9$，$\sigma=0.1$ 几乎学不到，这就是被 dominate。
+$$
+L(\sigma)=w(\sigma)\;\mathbb E_{x,\epsilon}\big\|\hat v-v\big\|^2 .
+$$
+
+每个 $\sigma$ 都有自己的 $L(\sigma)$。**“差不多大”是指这些 $L(\sigma)$ 在同一个量级**：$\sigma=0.1$ 是 1.2、$\sigma=0.5$ 是 2.0，没有问题；一个是 0.01、另一个是 1，就有问题。同一个 $\sigma$ 下，单次 loss 的上下波动不用管。
+
+为什么差太多会有问题？因为总 loss 就是把各个 $\sigma$ 的平均 loss，再按抽到的概率平均一次：
+
+$$
+\text{总 loss}=\int p(\sigma)\,L(\sigma)\,d\sigma .
+$$
+
+所有 timestep 共用一个网络。假设 $\sigma=0.1$ 和 $\sigma=0.9$ 抽到的概率一样，而 $\sigma=0.9$ 的 loss 是 $\sigma=0.1$ 的 100 倍，那么 $\sigma=0.9$ 只要降低 1%，就抵得上 $\sigma=0.1$ 全部降到 0。训练自然只顾 $\sigma=0.9$，$\sigma=0.1$ 几乎学不到，这就是被 dominate。
 
 实际训练中有两种常见的做法：
 
 * **Flow matching：直接取 $w=1$。** 它在 $v=\epsilon-x$ 上算 loss。噪声小时，$\epsilon$ 猜不准；噪声大时，$x$ 猜不准。所以两头的 loss 都不会掉到 0，各个 timestep 本来就差不多大。Sana、HunyuanVideo-1.5、Open-Sora 2.0 的训练代码默认都不加权。
-* **EDM2：除以当前的平均 loss。** 训练时另外学一个很小的网络，记录每个 $\sigma$ 现在的平均 loss，再用它去除，让每个 $\sigma$ 的 loss 一直在 1 附近（[Karras et al. 2024](https://arxiv.org/abs/2312.02696)）。
+* **EDM2：除以当前的平均 loss。** 训练时另外学一个很小的网络，记录每个 $\sigma$ 现在的平均 loss，再用它去除，让每个 $L(\sigma)$ 一直在 1 附近（[Karras et al. 2024](https://arxiv.org/abs/2312.02696)）。
 
 网络输出 $x$ 还是 $v$ 不影响这个结论，输出 $x$ 时换算到 $v$ 上算 loss 就行。
 
@@ -57,26 +69,75 @@ $s$ 越大，推得越远。把几个模型训练时实际用的分布放在一�
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-sampling-zh-mobile.svg" /><img src="/figures/tw-sampling-zh.svg" alt="九行密度曲线，横轴是 σ。抽到 σ 大于 0.7 的比例从上到下：SD3 和 LightningDiT 20%，SiT 和 BLIP3o 30%，JiT 48%，Sana 和 HunyuanVideo-1.5 60%，MAGI-1 69%，Cosmos-Predict2.5 78%，RAE 86%，SenseNova-U1 1024² 95%，2048² 99%。" loading="lazy" /></picture>
-<figcaption>图 1：各模型训练时的 timestep 抽样分布，越靠右噪声越大。圆点是中位数，右边是抽到 σ > 0.7 的比例。每行的高度单独缩放，只比较位置和形状。参数来自论文和官方训练代码；SenseNova-U1 用的是放大噪声的写法，这里换算成了等价的 σ；Cosmos-Predict2.5 另外固定抽取的 5% 高噪声样本没有画。代码出处见文末。</figcaption>
+<figcaption>图 1：各模型训练时的 timestep 抽样分布，越靠右噪声越大，最下面一行是每个 σ 对应的单个像素 SNR。圆点是中位数，右边是抽到 σ > 0.7 的比例。每行的高度单独缩放，只比较位置和形状。参数来自论文和官方训练代码；SenseNova-U1 用的是放大噪声的写法，这里换算成了等价的 σ；Cosmos-Predict2.5 另外固定抽取的 5% 高噪声样本没有画。代码出处见文末。</figcaption>
 </figure>
 
-### 为什么有的模型要推得这么远
+### 该看噪声水平，还是看 SNR
 
-**因为数据越冗余，同样的噪声就越遮不住它。** 高分辨率图像里相邻像素很像，视频里相邻的帧很像。加了噪声以后，把相近的位置平均一下，还是能看出大致内容。所以分辨率越高、帧数越多，就要用越大的噪声，才能让模型真正练习“从看不清的输入里搭出结构”。而生成时第一步面对的就是纯噪声，这个能力不能缺。
+图里 SenseNova-U1 的 2048² 比 1024² 更靠右。要看懂为什么，得看 SNR，也就是信号和噪声的强度之比。
 
-几篇论文里的结果都支持这一点：
+先看单个像素。$x_\sigma=(1-\sigma)x+\sigma\epsilon$ 里，信号的系数是 $1-\sigma$，噪声的系数是 $\sigma$。把图像和噪声的方差都当作 1，那么
+
+$$
+\text{单个像素的 SNR}=\left(\frac{1-\sigma}{\sigma}\right)^2 .
+$$
+
+它只由 $\sigma$ 决定。所以对单个像素来说，看噪声水平和看 SNR 是一回事，$\sigma$ 相同，SNR 就相同，和分辨率无关。
+
+但网络看的是整张图。同一块画面，在高分辨率下由更多像素来画，这些像素又很像，把它们平均一下，噪声就互相抵消了。假设边长变成 $k$ 倍，原来的 1 个像素变成 $k^2$ 个：
+
+* 平均以后，信号基本不变，系数还是 $1-\sigma$。
+* $k^2$ 份独立的噪声取平均，标准差变成原来的 $1/k$，系数从 $\sigma$ 变成 $\sigma/k$。
+
+所以
+
+$$
+\text{平均后的 SNR}=\left(\frac{1-\sigma}{\sigma/k}\right)^2=k^2\left(\frac{1-\sigma}{\sigma}\right)^2 .
+$$
+
+也就是说，**噪声水平相同，分辨率越高，实际的 SNR 越高，画面越容易看清。** 用一张照片试一下：
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-zh-mobile.svg" /><img src="/figures/tw-snr-zh.svg" alt="同一张咖啡杯照片加噪后的三种情况。64² 在 σ=0.70 时几乎看不清；256² 在同样的 σ 下能看清杯子，平均成 64² 后 SNR 是 2.9；256² 把 σ 提高到 0.90，平均后 SNR 回到 0.18，和 64² 一样难看清。" loading="lazy" /></picture>
+<figcaption>图 2：同一张照片加噪。左边两列的 σ 相同，单个像素的 SNR 也相同，但 256² 明显更容易看清，因为平均后的 SNR 是 64² 的 16 倍。右边把 σ 提高到 0.90，平均后的 SNR 才和 64² 一样。照片：Rachel Michetti，CC0。</figcaption>
+</figure>
+
+所以该看的是**同一块画面平均后的 SNR**。想让高分辨率和低分辨率一样难，就要抵消多出来的 $k^2$，办法就是 shift。先由 shift 公式算出 $1-\sigma'=\dfrac{1-\sigma}{1+(s-1)\sigma}$，再除以 $\sigma'$，分母约掉：
+
+$$
+\frac{1-\sigma'}{\sigma'}=\frac{1-\sigma}{s\,\sigma}=\frac1s\cdot\frac{1-\sigma}{\sigma}.
+$$
+
+SNR 是这个比值的平方，所以 shift 会让 SNR 变成原来的 $1/s^2$，取 $s=k$ 正好抵消。图 2 里 $k=4$，$\sigma$ 就从 0.70 变成 0.90。
+
+再回来看 SenseNova-U1。从 1024² 到 2048²，边长变成 2 倍，它把噪声也放大到 2 倍，效果和 $s=2$ 的 shift 一样：
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-dist-zh-mobile.svg" /><img src="/figures/tw-snr-dist-zh.svg" alt="两张分布图。左图横轴是单个像素的 SNR，2048² 的分布比 1024² 更偏向噪声大的一侧。右图横轴是同一块画面平均成 256² 后的 SNR，两个分布完全重合。" loading="lazy" /></picture>
+<figcaption>图 3：SenseNova-U1 在两个分辨率上的抽样分布。左：按单个像素的 SNR 看，2048² 的噪声更大。右：都平均成 256² 再看，两者完全重合。由它的训练参数算出。</figcaption>
+</figure>
+
+看起来 2048² 被推得更远，其实对画面的大致内容来说，两个分辨率练的是同样的难度。
+
+视频和高维 latent 也是同样的道理：相邻的帧很像，或者同一块画面用很多个数来表示，平均后的 SNR 都会变高，所以也要往噪声大的一端推。
+
+### 往高噪声推，有没有用
+
+从几篇论文的结果看，是有用的，但不是越远越好：
 
 * **SD3：多抽中间比均匀抽好。** 在 ImageNet 上，FID 从 49.70 降到 45.78（[Esser et al. 2024](https://arxiv.org/abs/2403.03206)）。
 * **JiT：直接在像素上训练，要偏向噪声大的一端，但不能太偏。** 只改 logit-normal 的均值，从 0 逐步推向噪声端，FID 依次是 14.44、9.79、8.62、8.99，推过头又会变差（[Li & He 2025](https://arxiv.org/abs/2511.13720)）。
-* **RAE：每个 token 的维度很高时，也要推。** 它的 latent 每个 token 有 768 维，信息同样很冗余。加上 shift 后，FID 从 23.08 降到 4.81（[Zheng et al. 2025](https://arxiv.org/abs/2510.11690)）。
+* **RAE：每个 token 的维度很高时，也要推。** 它的 latent 每个 token 有 768 维，作者按总维度来算 shift。加上以后，FID 从 23.08 降到 4.81（[Zheng et al. 2025](https://arxiv.org/abs/2510.11690)）。
 * **Cosmos-Predict2.5：噪声最大的那一段练得不够，视频会出问题。** 作者看到画面在帧与帧之间突然跳变，怀疑是高噪声的样本太少。他们专门拿出 5% 的样本，放在噪声最大的 2% 里，跳变明显减少（[NVIDIA 2025](https://arxiv.org/abs/2511.00062)）。
-* **MAGI-1：把约 70% 的训练量放在噪声最大的 30%。** 理由也是视频比图像更冗余，不过论文说这是凭经验定的（[Sand AI 2025](https://arxiv.org/abs/2505.13211)）。
+* **MAGI-1：把约 70% 的训练量放在噪声最大的 30%。** 理由是视频里重复的信息比图像多，不过论文说这是凭经验定的（[Sand AI 2025](https://arxiv.org/abs/2505.13211)）。
 
 ### 推得远有什么代价
 
-总的训练量是固定的，噪声大的一端多抽，噪声小的一端就少抽。噪声小的 timestep 主要负责细节，所以推得太远，细节可能练得不够。JiT 推过头后 FID 变差，和这个解释相符，但论文没有单独验证是不是细节的问题，这里只是我的推测。
+平均能抵消噪声，但只对大致内容有效。细节只占几个像素，没有那么多相似的像素可以平均，所以细节的难度还是看单个像素的 SNR，要在 $\sigma$ 小的时候学。
 
-SenseNova-U1 是图里最极端的一个：2048² 时，$\sigma<0.5$ 的样本只有约 0.016%。论文给出的理由是让不同分辨率的信噪比保持一致，没有给出推得更近或更远的对比，所以还不能说这个位置就是最好的。
+总的训练量是固定的，噪声大的一端多抽，$\sigma$ 小的一端就少抽，推得太远，细节可能练得不够。JiT 推过头后 FID 变差，和这个解释相符，但论文没有单独验证是不是细节的问题，这里只是我的推测。
+
+SenseNova-U1 是图里最极端的一个：2048² 时，$\sigma<0.5$ 的样本只有约 0.016%。论文给出的理由就是让不同分辨率的 SNR 保持一致，没有给出推得更近或更远的对比，所以还不能说这个位置就是最好的。
 
 ## 参考
 

@@ -20,8 +20,8 @@ ROWS = [  # name, logit mean, logit sd (None = uniform)
     ('SenseNova-U1, 1024²', .8 + log(4), .8),
     ('SenseNova-U1, 2048²', .8 + log(8), .8),
 ]
-TEXT = {'zh': ('噪声水平 σ', '0（干净）', '1（纯噪声）', 'σ > 0.7 的比例'),
-        'en': ('noise level σ', '0 (clean)', '1 (pure noise)', 'share with σ > 0.7')}
+TEXT = {'zh': ('噪声水平 σ', '0（干净）', '1（纯噪声）', 'σ > 0.7 的比例', '对应的单个像素 SNR'),
+        'en': ('noise level σ', '0 (clean)', '1 (pure noise)', 'share with σ > 0.7', 'matching per-pixel SNR')}
 
 
 def pdf(s, m, sd):
@@ -31,12 +31,12 @@ def pdf(s, m, sd):
 
 
 def draw(lang, mobile):
-    axis, clean, noise, share = TEXT[lang]
+    axis, clean, noise, share, snr = TEXT[lang]
     if mobile:
         W, x0, x1, step, h, fs, top = 380, 12, 318, 66, 36, 13, 34
     else:
         W, x0, x1, step, h, fs, top = 780, 205, 675, 50, 38, 14, 30
-    H = top + step * len(ROWS) + 48
+    H = top + step * len(ROWS) + 74
     X = lambda s: x0 + s * (x1 - x0)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
          f'font-family="-apple-system, \'PingFang SC\', \'Noto Sans SC\', \'Microsoft YaHei\', Arial, sans-serif" font-size="{fs}">',
@@ -65,7 +65,12 @@ def draw(lang, mobile):
             o.append(f'<text x="{x0 - 14}" y="{base - 6}" text-anchor="end" fill="{INK}">{name}</text>')
     o.append(f'<text x="{X(0):.1f}" y="{bottom + 20}" fill="{MUTED}">{clean}</text>')
     o.append(f'<text x="{X(1):.1f}" y="{bottom + 20}" text-anchor="end" fill="{MUTED}">{noise}</text>')
-    o.append(f'<text x="{X(.5):.1f}" y="{bottom + 40}" text-anchor="middle" fill="{MUTED}">{axis}</text></svg>')
+    o.append(f'<text x="{X(.5):.1f}" y="{bottom + 20}" text-anchor="middle" fill="{MUTED}">{axis}</text>')
+    # the same axis read as per-pixel SNR = ((1 - s) / s)^2
+    o.append(f'<line x1="{x0}" x2="{x1}" y1="{bottom + 34}" y2="{bottom + 34}" stroke="{MUTED}" stroke-width=".8"/>')
+    for g, lab in ((0, '∞'), (.25, '9'), (.5, '1'), (.75, '0.11'), (1, '0')):
+        o.append(f'<text x="{X(g):.1f}" y="{bottom + 51}" text-anchor="middle" fill="{MUTED}" font-size="{fs - 1}">{lab}</text>')
+    o.append(f'<text x="{X(.5):.1f}" y="{bottom + 69}" text-anchor="middle" fill="{MUTED}">{snr}</text></svg>')
     (OUT / f'tw-sampling-{lang}{"-mobile" if mobile else ""}.svg').write_text('\n'.join(o))
 
 

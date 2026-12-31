@@ -22,24 +22,36 @@ $$
 x_\sigma=(1-\sigma)\,x+\sigma\,\epsilon .
 $$
 
-Three things make up the total loss:
+The network looks at $x_\sigma$ and predicts $v=\epsilon-x$; call its output $\hat v$. One training sample draws an image $x$, a noise $\epsilon$ and a $\sigma$, and gives one loss:
 
 $$
-\mathcal L=\int \underbrace{p(\sigma)}_{\text{sampling}}\;\underbrace{w(\sigma)}_{\text{loss weight}}\;\underbrace{\ell(\sigma)}_{\text{mean loss}}\;d\sigma .
+w(\sigma)\,\big\|\hat v-v\big\|^2 .
 $$
 
-Here $\ell(\sigma)$ is the loss at a fixed $\sigma$, averaged over images and noise. Timestep reweighting changes $p$, and loss reweighting changes $w$.
+$\sigma$ is drawn from the sampling distribution $p(\sigma)$, and $w(\sigma)$ is the weight on the loss. Timestep reweighting changes $p$, and loss reweighting changes $w$.
 
 ## 2. Make the loss about the same size at every timestep
 
-The quantity to equalize is $w(\sigma)\,\ell(\sigma)$, the mean loss after weighting.
+First, what exactly is being compared? Fix one timestep, say $\sigma=0.5$, and try many images and many noises. Each try gives one loss. If four tries give 0.8, 1.2, 0.9 and 1.1, their average is 1.0, and that is the **mean loss** at $\sigma=0.5$. As a formula, fix $\sigma$ and average over images and noise:
 
-All timesteps share one network. Suppose the loss at $\sigma=0.9$ is 100 times the loss at $\sigma=0.1$. Then a 1% drop at $\sigma=0.9$ is worth as much as removing the loss at $\sigma=0.1$ entirely. Training looks after $\sigma=0.9$ and learns very little at $\sigma=0.1$. That is what being dominated means.
+$$
+L(\sigma)=w(\sigma)\;\mathbb E_{x,\epsilon}\big\|\hat v-v\big\|^2 .
+$$
+
+Every $\sigma$ has its own $L(\sigma)$. **"About the same size" means these $L(\sigma)$ are of the same order of magnitude.** 1.2 at $\sigma=0.1$ and 2.0 at $\sigma=0.5$ is fine; 0.01 at one and 1 at the other is a problem. How much single losses fluctuate at a fixed $\sigma$ does not matter here.
+
+Why is a large gap a problem? Because the total loss averages these mean losses once more, by how often each $\sigma$ is drawn:
+
+$$
+\text{total loss}=\int p(\sigma)\,L(\sigma)\,d\sigma .
+$$
+
+All timesteps share one network. Suppose two timesteps are drawn equally often, and the loss at $\sigma=0.9$ is 100 times the loss at $\sigma=0.1$. Then a 1% drop at $\sigma=0.9$ is worth as much as removing the loss at $\sigma=0.1$ entirely. Training looks after $\sigma=0.9$ and learns very little at $\sigma=0.1$. That is what being dominated means.
 
 Two approaches are common in practice:
 
 * **Flow matching: just use $w=1$.** It computes the loss on $v=\epsilon-x$. When there is little noise, $\epsilon$ is hard to guess; when there is a lot, $x$ is hard to guess. So the loss does not fall to 0 at either end, and the timesteps are already similar in size. The training code of Sana, HunyuanVideo-1.5 and Open-Sora 2.0 uses no weighting by default.
-* **EDM2: divide by the current mean loss.** A very small extra network tracks the mean loss at each $\sigma$, and the loss is divided by it, which keeps every $\sigma$ near 1 throughout training ([Karras et al. 2024](https://arxiv.org/abs/2312.02696)).
+* **EDM2: divide by the current mean loss.** A very small extra network tracks the mean loss at each $\sigma$, and the loss is divided by it, which keeps every $L(\sigma)$ near 1 throughout training ([Karras et al. 2024](https://arxiv.org/abs/2312.02696)).
 
 This holds whether the network outputs $x$ or $v$. If it outputs $x$, convert to $v$ before computing the loss.
 
@@ -57,26 +69,75 @@ A larger $s$ pushes further. Here are the distributions several models actually 
 
 <figure>
 <picture><source media="(max-width: 560px)" srcset="/figures/tw-sampling-en-mobile.svg" /><img src="/figures/tw-sampling-en.svg" alt="Nine density curves over σ. Share of samples with σ above 0.7, top to bottom: SD3 and LightningDiT 20%, SiT and BLIP3o 30%, JiT 48%, Sana and HunyuanVideo-1.5 60%, MAGI-1 69%, Cosmos-Predict2.5 78%, RAE 86%, SenseNova-U1 at 1024² 95%, at 2048² 99%." loading="lazy" /></picture>
-<figcaption>Figure 1: Timestep distributions used in training; further right means more noise. Dots mark medians, and the numbers give the share of samples with σ > 0.7. Each row is scaled separately, so compare only position and shape. Parameters come from papers and official training code. SenseNova-U1 scales the noise instead of shifting, shown here as the equivalent σ. The extra 5% of high-noise samples in Cosmos-Predict2.5 is not drawn. Code links are at the end.</figcaption>
+<figcaption>Figure 1: Timestep distributions used in training; further right means more noise. The bottom scale gives the per-pixel SNR at each σ. Dots mark medians, and the numbers give the share of samples with σ > 0.7. Each row is scaled separately, so compare only position and shape. Parameters come from papers and official training code. SenseNova-U1 scales the noise instead of shifting, shown here as the equivalent σ. The extra 5% of high-noise samples in Cosmos-Predict2.5 is not drawn. Code links are at the end.</figcaption>
 </figure>
 
-### Why some models push so far
+### Noise level or SNR?
 
-**The more redundant the data, the less a given amount of noise hides it.** Neighboring pixels in a high-resolution image look alike, and so do neighboring frames in a video. Averaging nearby positions still reveals the rough content after noise is added. So higher resolution and more frames need more noise before the model really practices building structure from an input it cannot read. Generation starts from pure noise, so the model cannot do without this ability.
+In the figure, SenseNova-U1 at 2048² sits further right than at 1024². To see why, look at the SNR, the ratio of signal power to noise power.
 
-Results from several papers support this:
+Start with a single pixel. In $x_\sigma=(1-\sigma)x+\sigma\epsilon$, the signal has coefficient $1-\sigma$ and the noise has coefficient $\sigma$. Taking the variance of both image and noise as 1,
+
+$$
+\text{per-pixel SNR}=\left(\frac{1-\sigma}{\sigma}\right)^2 .
+$$
+
+It depends only on $\sigma$. So for a single pixel, noise level and SNR say the same thing: the same $\sigma$ gives the same SNR at any resolution.
+
+But the network sees the whole image. At higher resolution the same region is drawn with more pixels, and those pixels look alike, so averaging them cancels noise. Suppose each side becomes $k$ times longer, so 1 pixel becomes $k^2$ pixels:
+
+* After averaging, the signal barely changes, and its coefficient is still $1-\sigma$.
+* Averaging $k^2$ independent noises divides the standard deviation by $k$, so the coefficient goes from $\sigma$ to $\sigma/k$.
+
+Therefore
+
+$$
+\text{SNR after averaging}=\left(\frac{1-\sigma}{\sigma/k}\right)^2=k^2\left(\frac{1-\sigma}{\sigma}\right)^2 .
+$$
+
+In other words, **at the same noise level, higher resolution has a higher effective SNR, and the content is easier to see.** Here it is on a photo:
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-en-mobile.svg" /><img src="/figures/tw-snr-en.svg" alt="A coffee cup photo with noise in three settings. At 64² and σ=0.70 it is barely visible. At 256² and the same σ the cup is clear, and averaging down to 64² gives SNR 2.9. At 256² with σ raised to 0.90, the averaged SNR is back to 0.18, as hard to see as 64²." loading="lazy" /></picture>
+<figcaption>Figure 2: The same photo with noise. The left two columns share the same σ and the same per-pixel SNR, yet 256² is clearly easier to see, because its SNR after averaging is 16 times that of 64². On the right, σ is raised to 0.90, and only then does the averaged SNR match 64². Photo: Rachel Michetti, CC0.</figcaption>
+</figure>
+
+So the thing to look at is **the SNR after averaging the same region**. To make high resolution as hard as low resolution, the extra $k^2$ has to be cancelled, and a shift does that. The shift formula gives $1-\sigma'=\dfrac{1-\sigma}{1+(s-1)\sigma}$. Divide by $\sigma'$ and the denominators cancel:
+
+$$
+\frac{1-\sigma'}{\sigma'}=\frac{1-\sigma}{s\,\sigma}=\frac1s\cdot\frac{1-\sigma}{\sigma}.
+$$
+
+The SNR is the square of this ratio, so a shift multiplies the SNR by $1/s^2$, and $s=k$ cancels it exactly. In Figure 2, $k=4$ takes $\sigma$ from 0.70 to 0.90.
+
+Back to SenseNova-U1. From 1024² to 2048² each side doubles, and the model doubles the noise as well, which has the same effect as a shift with $s=2$:
+
+<figure>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-dist-en-mobile.svg" /><img src="/figures/tw-snr-dist-en.svg" alt="Two distribution plots. On the left, by per-pixel SNR, 2048² sits on the noisier side of 1024². On the right, by SNR after averaging down to 256², the two distributions coincide." loading="lazy" /></picture>
+<figcaption>Figure 3: SenseNova-U1 sampling distributions at two resolutions. Left: by per-pixel SNR, 2048² is noisier. Right: after averaging both down to 256², they coincide. Computed from its training parameters.</figcaption>
+</figure>
+
+2048² looks pushed further, but for the rough content of the image, both resolutions train at the same difficulty.
+
+Video and high-dimensional latents work the same way. Neighboring frames look alike, or one region is described by many numbers, so the SNR after averaging goes up, and the distribution has to move toward more noise.
+
+### Does pushing toward high noise help?
+
+Results from several papers say yes, but only up to a point:
 
 * **SD3: favoring the middle beats uniform sampling.** On ImageNet, FID drops from 49.70 to 45.78 ([Esser et al. 2024](https://arxiv.org/abs/2403.03206)).
 * **JiT: training directly on pixels needs more noise, up to a point.** Moving only the logit-normal mean from 0 toward more noise gives FIDs of 14.44, 9.79, 8.62 and 8.99, so pushing too far hurts again ([Li & He 2025](https://arxiv.org/abs/2511.13720)).
-* **RAE: high-dimensional tokens need a shift too.** Each latent token has 768 dimensions, which is also redundant. Adding the shift takes FID from 23.08 to 4.81 ([Zheng et al. 2025](https://arxiv.org/abs/2510.11690)).
+* **RAE: high-dimensional tokens need a shift too.** Each latent token has 768 dimensions, and the authors compute the shift from the total dimension. Adding it takes FID from 23.08 to 4.81 ([Zheng et al. 2025](https://arxiv.org/abs/2510.11690)).
 * **Cosmos-Predict2.5: too little practice at the highest noise shows up in the video.** The authors saw abrupt jumps between frames and suspected too few high-noise samples. They now draw 5% of samples from the noisiest 2%, which clearly reduced the jumps ([NVIDIA 2025](https://arxiv.org/abs/2511.00062)).
-* **MAGI-1: about 70% of training goes to the noisiest 30%.** The reason is again that video is more redundant than images, though the paper calls the choice heuristic ([Sand AI 2025](https://arxiv.org/abs/2505.13211)).
+* **MAGI-1: about 70% of training goes to the noisiest 30%.** The reason given is that video repeats more information than images, though the paper calls the choice heuristic ([Sand AI 2025](https://arxiv.org/abs/2505.13211)).
 
 ### What pushing far costs
 
-The training budget is fixed, so more samples at high noise means fewer at low noise. Low-noise timesteps mainly handle detail, so pushing too far may leave detail undertrained. JiT's worse FID at the far end fits this explanation, but the paper does not test whether detail is the cause, so this is my guess.
+Averaging cancels noise only for the rough content. A detail covers just a few pixels, with few similar ones to average, so its difficulty still depends on the per-pixel SNR, and it has to be learned at small $\sigma$.
 
-SenseNova-U1 is the most extreme model in the figure: at 2048², only about 0.016% of samples have $\sigma<0.5$. The paper's reason is to keep the signal-to-noise ratio consistent across resolutions. It does not compare pushing less or more, so we cannot yet say this position is the best one.
+The training budget is fixed, so more samples at high noise means fewer at small $\sigma$, and pushing too far may leave detail undertrained. JiT's worse FID at the far end fits this explanation, but the paper does not test whether detail is the cause, so this is my guess.
+
+SenseNova-U1 is the most extreme model in the figure: at 2048², only about 0.016% of samples have $\sigma<0.5$. The paper's reason is exactly to keep the SNR consistent across resolutions. It does not compare pushing less or more, so we cannot yet say this position is the best one.
 
 ## References
 

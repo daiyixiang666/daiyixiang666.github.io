@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 528" width="780" height="528" font-family="-apple-system, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', Arial, sans-serif" font-size="14">
-<rect width="780" height="528" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 554" width="780" height="554" font-family="-apple-system, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', Arial, sans-serif" font-size="14">
+<rect width="780" height="554" fill="#fff"/>
 <line x1="205.0" x2="205.0" y1="26" y2="480" stroke="#dfe3e8"/>
 <line x1="322.5" x2="322.5" y1="26" y2="480" stroke="#dfe3e8"/>
 <line x1="440.0" x2="440.0" y1="26" y2="480" stroke="#dfe3e8"/>
@@ -63,4 +63,11 @@
 <text x="191" y="474" text-anchor="end" fill="#23262d">SenseNova-U1, 2048²</text>
 <text x="205.0" y="500" fill="#667080">0 (clean)</text>
 <text x="675.0" y="500" text-anchor="end" fill="#667080">1 (pure noise)</text>
-<text x="440.0" y="520" text-anchor="middle" fill="#667080">noise level σ</text></svg>
+<text x="440.0" y="500" text-anchor="middle" fill="#667080">noise level σ</text>
+<line x1="205" x2="675" y1="514" y2="514" stroke="#667080" stroke-width=".8"/>
+<text x="205.0" y="531" text-anchor="middle" fill="#667080" font-size="13">∞</text>
+<text x="322.5" y="531" text-anchor="middle" fill="#667080" font-size="13">9</text>
+<text x="440.0" y="531" text-anchor="middle" fill="#667080" font-size="13">1</text>
+<text x="557.5" y="531" text-anchor="middle" fill="#667080" font-size="13">0.11</text>
+<text x="675.0" y="531" text-anchor="middle" fill="#667080" font-size="13">0</text>
+<text x="440.0" y="549" text-anchor="middle" fill="#667080">matching per-pixel SNR</text></svg>
