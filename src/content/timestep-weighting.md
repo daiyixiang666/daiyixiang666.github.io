@@ -65,16 +65,16 @@ $$
 \sigma'=\frac{s\,\sigma}{1+(s-1)\,\sigma},\qquad s>1 .
 $$
 
-A larger $s$ pushes further. Here are the distributions several models actually train with:
+A larger $s$ pushes further. Here are the distributions several models actually train with. The left side shows the noise level $\sigma$, the right side shows the SNR once resolution is taken into account, and each row is one model:
 
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/tw-sampling-en-mobile.svg" /><img src="/figures/tw-sampling-en.svg" alt="Nine density curves over σ. Share of samples with σ above 0.7, top to bottom: SD3 and LightningDiT 20%, SiT and BLIP3o 30%, JiT 48%, Sana and HunyuanVideo-1.5 60%, MAGI-1 69%, Cosmos-Predict2.5 78%, RAE 86%, SenseNova-U1 at 1024² 95%, at 2048² 99%." loading="lazy" /></picture>
-<figcaption>Figure 1: Timestep distributions used in training; further right means more noise. The bottom scale gives the per-pixel SNR at each σ. Dots mark medians, and the numbers give the share of samples with σ > 0.7. Each row is scaled separately, so compare only position and shape. Parameters come from papers and official training code. SenseNova-U1 scales the noise instead of shifting, shown here as the equivalent σ. The extra 5% of high-noise samples in Cosmos-Predict2.5 is not drawn. Code links are at the end.</figcaption>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-sampling-en-mobile.svg" /><img src="/figures/tw-sampling-en.svg" alt="Each row shows two distributions for one model at one training resolution: noise level σ on the left, SNR with resolution taken into account on the right. Medians (σ, SNR): SiT 256² 0.50, 1.0; SD3 and LightningDiT 256² 0.50, 1.0; JiT 256² 0.69, 0.20; JiT 1024² 0.90, 0.20; Sana 512² 0.75, 0.44; Sana 1024² 0.75, 1.8; SenseNova-U1 1024² 0.90, 0.20; SenseNova-U1 2048² 0.95, 0.20; HunyuanVideo-1.5 480p 0.75, 0.69; MAGI-1 720p 0.75, 1.6; Cosmos-Predict2.5 720p 0.83, 0.55; RAE 256² 0.87, 0.02." loading="lazy" /></picture>
+<figcaption>Figure 1: Timestep distributions used in training. On both sides, further right means more noise; dots and numbers are medians. The right side is the SNR after averaging every image back to 256², explained below. Each curve is scaled separately, so compare only position and shape. Parameters come from papers and official training code, listed at the end. JiT and SenseNova-U1 scale the noise instead of shifting, shown here as the equivalent σ. The extra 5% of high-noise samples in Cosmos-Predict2.5 is not drawn.</figcaption>
 </figure>
 
 ### Noise level or SNR?
 
-In the figure, SenseNova-U1 at 2048² sits further right than at 1024². To see why, look at the SNR, the ratio of signal power to noise power.
+On the left of Figure 1, SenseNova-U1 at 2048² is pushed further than at 1024². On the right, the two coincide. To see why, start with the SNR, the ratio of signal power to noise power.
 
 Start with a single pixel. In $x_\sigma=(1-\sigma)x+\sigma\epsilon$, the signal has coefficient $1-\sigma$ and the noise has coefficient $\sigma$. Taking the variance of both image and noise as 1,
 
@@ -110,22 +110,19 @@ $$
 
 The SNR is the square of this ratio, so a shift multiplies the SNR by $1/s^2$, and $s=k$ cancels it exactly. In Figure 2, $k=4$ takes $\sigma$ from 0.70 to 0.90.
 
-Now convert every model for its resolution. Average each image back to 256²: if the side is $k$ times 256, multiply the SNR by $k^2$. That is 16 for 1024² and 64 for 2048².
+The right side of Figure 1 is converted this way. Average every image back to 256²: if the side is $k$ times 256, multiply the per-pixel SNR by $k^2$, so 16 for 1024² and 64 for 2048². For non-square frames, $k^2$ comes from the area.
 
-<figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-dist-en-mobile.svg" /><img src="/figures/tw-snr-dist-en.svg" alt="SNR distributions converted for resolution. Medians: LightningDiT 256² 1.0, Sana 512² 0.44, Sana 1024² 1.8, JiT 256² and 1024² both 0.2, SenseNova-U1 1024² and 2048² both 0.2, HunyuanVideo-1.5 480p 0.69, Cosmos-Predict2.5 720p 0.55, MAGI-1 720p 1.6, RAE 256² 0.021." loading="lazy" /></picture>
-<figcaption>Figure 3: Sampling distributions with resolution taken into account; further right means more noise. Dashed lines are before conversion, i.e. per-pixel SNR; blue is after averaging back to 256². Models at 256² need no conversion, so they have no dashed line. For non-square frames, k² comes from the area. For models trained on latents, a "pixel" is one latent position. Neighboring positions are not identical, so the real gain in SNR is less than k², and comparisons across VAEs are only rough.</figcaption>
-</figure>
+Comparing the two sides shows three things:
 
-Compared with Figure 1, three things change:
-
-* **SenseNova-U1 is not extreme after all.** It is pushed furthest in Figure 1, but after conversion 1024² and 2048² coincide, and both match JiT at 256². They use the same sampling distribution and scale the noise with the side length.
-* **Sana trains cleaner at 1024² than at 512².** Both use $s=3$, which does not follow the resolution, so after conversion the SNR at 1024² is 4 times that at 512².
-* **Most medians fall between 0.2 and 2.** Much of the spread in Figure 1 comes only from different training resolutions.
+* **SenseNova-U1 is not extreme after all.** It is pushed furthest on the left, but on the right 1024² and 2048² coincide, and both match JiT. They use the same sampling distribution and scale the noise with the side length.
+* **Sana trains cleaner at 1024² than at 512².** Both use $s=3$, so the left side is identical; on the right, the SNR at 1024² is 4 times that at 512².
+* **Most median SNRs fall between 0.2 and 2.** Much of the spread on the left comes only from different training resolutions.
 
 RAE is the exception. It trains at 256², and its shift comes from the latent dimension, so converting for resolution does not move it.
 
-Video and high-dimensional latents work the same way. Neighboring frames look alike, or one region is described by many numbers, so the SNR after averaging goes up, and the distribution has to move toward more noise. Figure 3 leaves these two effects out, so the real SNR of the video models is higher than shown.
+The conversion is rough. Neighboring pixels are not identical, so the real gain in SNR is less than $k^2$. For models trained on latents, such as Sana, a "pixel" is one latent position, and different VAEs cannot be compared exactly.
+
+Video and high-dimensional latents work the same way. Neighboring frames look alike, or one region is described by many numbers, so the SNR after averaging goes up, and the distribution has to move toward more noise. Figure 1 leaves these two effects out, so the real SNR of the video models is higher than shown.
 
 ### Does pushing toward high noise help?
 
@@ -163,4 +160,4 @@ By per-pixel SNR, SenseNova-U1 is the most extreme: at 2048², only about 0.016%
 
 [8] Karras et al. ["Elucidating the Design Space of Diffusion-Based Generative Models."](https://arxiv.org/abs/2206.00364) NeurIPS 2022.
 
-Parameter sources for Figure 1: [LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118), [SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111), [BLIP3o](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166), [JiT](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63), [Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75), [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755), [Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135), [RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181), [SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88). SD3 and MAGI-1 are from the papers. Figure 3 also uses the [Sana 512² config](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/512ms/Sana_1600M_img512.yaml#L69-L74) and the noise scales in Appendix A of the JiT paper; HunyuanVideo-1.5 uses the 480p default of its training script.
+Parameter sources for Figure 1: [LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118), [SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111), [JiT](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63), [Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75), [HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755), [Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135), [RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181), [SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88). SD3 and MAGI-1 are from the papers. The resolution conversion also uses the [Sana 512² config](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/512ms/Sana_1600M_img512.yaml#L69-L74) and the noise scales in Appendix A of the JiT paper; HunyuanVideo-1.5 uses the 480p default of its training script.

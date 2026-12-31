@@ -1,79 +1,110 @@
-"""Ridge plot of training timestep distributions: python3 scripts/plot_timestep_sampling.py.
+"""Figure 1 of the timestep article: python3 scripts/plot_timestep_sampling.py
 
-Writes the SVG directly (no plotting library), in Chinese and English, for wide and narrow screens.
-sigma = 1 is pure noise. A shift s on logit-normal(m, sd) gives logit-normal(m + ln s, sd).
+Each row is one model at one training resolution. Left: density of the noise level sigma (1 = pure noise).
+Right: the same samples by SNR after averaging the image back to 256 x 256, which multiplies the
+per-pixel SNR ((1 - s) / s)^2 by k^2 = training area / 256^2. Both panels have more noise on the right.
+Writes the SVG directly, in Chinese and English, for wide and narrow screens.
 """
-from math import exp, log, pi, sqrt
+from math import exp, log, sqrt
 from pathlib import Path
-from statistics import NormalDist
 
 OUT = Path(__file__).resolve().parents[1] / 'public' / 'figures'
-BLUE, INK, MUTED, GRID = '#3852c4', '#23262d', '#667080', '#dfe3e8'
-ROWS = [  # name, logit mean, logit sd (None = uniform)
-    ('SD3 / LightningDiT', 0, 1),
-    ('SiT / BLIP3o', None, None),
-    ('JiT', .8, .8),
-    ('Sana / HunyuanVideo-1.5', log(3), 1),
-    ('MAGI-1', log(3), .5),
-    ('Cosmos-Predict2.5', log(5), 1),
-    ('RAE', log(sqrt(48)), 1),
-    ('SenseNova-U1, 1024²', .8 + log(4), .8),
-    ('SenseNova-U1, 2048²', .8 + log(8), .8),
+BLUE, TEAL, INK, MUTED, GRID = '#3852c4', '#138579', '#23262d', '#667080', '#dfe3e8'
+FONT = "-apple-system, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', Arial, sans-serif"
+# name, training size, k^2, logit-sigma mean, sd (None = uniform sigma).
+# A shift s adds ln s to the mean; scaling the noise by c adds ln c (JiT, SenseNova-U1).
+ROWS = [
+    ('SiT', '256²', 1, None, None),
+    ('SD3 / LightningDiT', '256²', 1, 0, 1),
+    ('JiT', '256²', 1, .8, .8),
+    ('JiT', '1024²', 16, .8 + log(4), .8),
+    ('Sana', '512²', 4, log(3), 1),
+    ('Sana', '1024²', 16, log(3), 1),
+    ('SenseNova-U1', '1024²', 16, .8 + log(4), .8),
+    ('SenseNova-U1', '2048²', 64, .8 + log(8), .8),
+    'video',
+    ('HunyuanVideo-1.5', '480p', 848 * 480 / 256**2, log(3), 1),
+    ('MAGI-1', '720p', 1280 * 720 / 256**2, log(3), .5),
+    ('Cosmos-Predict2.5', '720p', 1280 * 704 / 256**2, log(5), 1),
+    'rae',
+    ('RAE', '256²', 1, log(sqrt(48)), 1),
 ]
-TEXT = {'zh': ('噪声水平 σ', '0（干净）', '1（纯噪声）', 'σ > 0.7 的比例', '对应的单个像素 SNR'),
-        'en': ('noise level σ', '0 (clean)', '1 (pure noise)', 'share with σ > 0.7', 'matching per-pixel SNR')}
+T = {'zh': dict(left='噪声水平 σ', right='考虑分辨率后的 SNR', video='视频：只按单帧分辨率换算', rae='shift 按 latent 维度算，和分辨率无关',
+                clean='干净', noise='噪声大', med='中位数'),
+     'en': dict(left='noise level σ', right='SNR with resolution', video='Video: only per-frame resolution is converted',
+                rae='Shift set by latent dimension, not resolution', clean='clean', noise='noisy', med='median')}
+LO, HI = 2.6, -3.4   # log10 SNR range, left to right
 
 
-def pdf(s, m, sd):
-    if m is None:
-        return 1.0
-    return exp(-(log(s / (1 - s)) - m) ** 2 / (2 * sd * sd)) / (sd * sqrt(2 * pi) * s * (1 - s))
+def logit_density(z, m, sd):
+    """Density of logit(sigma), up to a constant."""
+    return 1 / (2 + exp(z) + exp(-z)) if m is None else exp(-(z - m) ** 2 / (2 * sd * sd))
 
 
 def draw(lang, mobile):
-    axis, clean, noise, share, snr = TEXT[lang]
+    t = T[lang]
     if mobile:
-        W, x0, x1, step, h, fs, top = 380, 12, 318, 66, 36, 13, 34
+        W, L, R, step, h, fs, gap, top = 380, (8, 180), (200, 372), 68, 32, 13, 30, 34
     else:
-        W, x0, x1, step, h, fs, top = 780, 205, 675, 50, 38, 14, 30
-    H = top + step * len(ROWS) + 74
-    X = lambda s: x0 + s * (x1 - x0)
-    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-         f'font-family="-apple-system, \'PingFang SC\', \'Noto Sans SC\', \'Microsoft YaHei\', Arial, sans-serif" font-size="{fs}">',
+        W, L, R, step, h, fs, gap, top = 780, (182, 412), (478, 728), 46, 34, 13.5, 32, 58
+    H = top + sum(gap if isinstance(r, str) else step for r in ROWS) + 44
+    bottom = H - 44
+    XL = lambda s: L[0] + s * (L[1] - L[0])
+    XR = lambda v: R[0] + (v - LO) / (HI - LO) * (R[1] - R[0])
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}">',
          f'<rect width="{W}" height="{H}" fill="#fff"/>']
-    bottom = top + step * len(ROWS)
-    for g in (0, .25, .5, .75, 1):
-        o.append(f'<line x1="{X(g):.1f}" x2="{X(g):.1f}" y1="{top - 4}" y2="{bottom}" stroke="{GRID}"/>')
-    o.append(f'<line x1="{X(.7):.1f}" x2="{X(.7):.1f}" y1="{top - 4}" y2="{bottom}" stroke="{MUTED}" stroke-dasharray="4 4"/>')
-    o.append(f'<text x="{W - 6}" y="16" text-anchor="end" fill="{MUTED}" font-size="{fs - 1}">{share}</text>')
-    for i, (name, m, sd) in enumerate(ROWS):
-        base = top + step * (i + 1)
-        xs = [k / 600 for k in range(1, 600)]
-        ys = [pdf(s, m, sd) for s in xs]
-        peak = max(ys) if m is not None else 2.0
-        pts = ' '.join(f'{X(s):.1f},{base - h * y / peak:.1f}' for s, y in zip(xs, ys))
-        o.append(f'<polygon points="{X(0):.1f},{base} {pts} {X(1):.1f},{base}" fill="{BLUE}" fill-opacity=".2"/>')
-        o.append(f'<polyline points="{pts}" fill="none" stroke="{BLUE}" stroke-width="1.8"/>')
-        o.append(f'<line x1="{x0}" x2="{x1}" y1="{base}" y2="{base}" stroke="{MUTED}" stroke-width=".8"/>')
-        med = .5 if m is None else 1 / (1 + exp(-m))
-        o.append(f'<circle cx="{X(med):.1f}" cy="{base}" r="4" fill="{BLUE}" stroke="#fff" stroke-width="1.5"/>')
-        p = .3 if m is None else 1 - NormalDist(m, sd).cdf(log(.7 / .3))
-        o.append(f'<text x="{W - 6}" y="{base - 6}" text-anchor="end" fill="{INK}" font-weight="600">{100 * p:.0f}%</text>')
+
+    def text(x, y, s, size=fs, fill=INK, anchor='middle', extra=''):
+        o.append(f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" {extra}>{s}</text>')
+    halo = 'stroke="#fff" stroke-width="4" paint-order="stroke"'
+    text(sum(L) / 2, 18, t['left'], 14, BLUE, extra='font-weight="600"')
+    text(sum(R) / 2, 18, t['right'], 14, TEAL, extra='font-weight="600"')
+    if not mobile:
+        text(L[1] + 44, 42, t['med'], 11, MUTED, 'end')
+        text(W - 6, 42, t['med'], 11, MUTED, 'end')
+    for s, lab in ((0, '0'), (.25, '0.25'), (.5, '0.5'), (.75, '0.75'), (1, '1')):
+        o.append(f'<line x1="{XL(s):.1f}" x2="{XL(s):.1f}" y1="{top - 6}" y2="{bottom}" stroke="{GRID}"/>')
+        text(XL(s), bottom + 16, lab, 11, MUTED, 'start' if mobile and s == 0 else 'middle')
+    for v, lab in ((2, '100'), (1, '10'), (0, '1'), (-1, '0.1'), (-2, '0.01'), (-3, '0.001')):
+        o.append(f'<line x1="{XR(v):.1f}" x2="{XR(v):.1f}" y1="{top - 6}" y2="{bottom}" stroke="{GRID}"/>')
+        text(XR(v), bottom + 16, lab, 10 if mobile else 11, MUTED)
+    for a, b in (L, R):
+        text(a, bottom + 35, '← ' + t['clean'], 11, MUTED, 'start')
+        text(b, bottom + 35, t['noise'] + ' →', 11, MUTED, 'end')
+
+    base = top
+    for r in ROWS:
+        if isinstance(r, str):
+            base += gap
+            text(8, base - 5, t[r], 12, MUTED, 'start', halo)
+            continue
+        name, res, k2, m, sd = r
+        base += step
+        ss = [i / 400 for i in range(1, 400)]
+        left = [logit_density(log(s / (1 - s)), m, sd) / (s * (1 - s)) for s in ss]
+        vs = [LO + (HI - LO) * i / 300 for i in range(301)]
+        right = [logit_density(-(v * log(10) - log(k2)) / 2, m, sd) for v in vs]
+        for (a, b), xs, ys, col in ((L, [XL(s) for s in ss], left, BLUE), (R, [XR(v) for v in vs], right, TEAL)):
+            peak = max(ys) * (2 if m is None and col == BLUE else 1)
+            pts = ' '.join(f'{x:.1f},{base - h * y / peak:.1f}' for x, y in zip(xs, ys))
+            o.append(f'<polygon points="{a},{base} {pts} {b},{base}" fill="{col}" fill-opacity=".18"/>')
+            o.append(f'<polyline points="{pts}" fill="none" stroke="{col}" stroke-width="1.8"/>')
+            o.append(f'<line x1="{a}" x2="{b}" y1="{base}" y2="{base}" stroke="{MUTED}" stroke-width=".8"/>')
+        mean = m or 0
+        smed, snr = 1 / (1 + exp(-mean)), k2 * exp(-2 * mean)
+        snr_s = f'{snr:.1f}' if snr >= .95 else f'{snr:.2f}'
+        o.append(f'<circle cx="{XL(smed):.1f}" cy="{base}" r="4" fill="{BLUE}" stroke="#fff" stroke-width="1.5"/>')
+        o.append(f'<circle cx="{XR(log(snr) / log(10)):.1f}" cy="{base}" r="4" fill="{TEAL}" stroke="#fff" stroke-width="1.5"/>')
         if mobile:
-            o.append(f'<text x="{x0}" y="{base - h - 10}" fill="{INK}" stroke="#fff" stroke-width="4" paint-order="stroke">{name}</text>')
+            text(8, base - h - 11, f'{name}, {res}', fs, INK, 'start', halo)
+            text(R[1], base - h - 11, f'<tspan fill="{BLUE}">σ {smed:.2f}</tspan>  <tspan fill="{TEAL}" dx="6">SNR {snr_s}</tspan>', 12, INK, 'end', halo)
         else:
-            o.append(f'<text x="{x0 - 14}" y="{base - 6}" text-anchor="end" fill="{INK}">{name}</text>')
-    o.append(f'<text x="{X(0):.1f}" y="{bottom + 20}" fill="{MUTED}">{clean}</text>')
-    o.append(f'<text x="{X(1):.1f}" y="{bottom + 20}" text-anchor="end" fill="{MUTED}">{noise}</text>')
-    o.append(f'<text x="{X(.5):.1f}" y="{bottom + 20}" text-anchor="middle" fill="{MUTED}">{axis}</text>')
-    # the same axis read as per-pixel SNR = ((1 - s) / s)^2
-    o.append(f'<line x1="{x0}" x2="{x1}" y1="{bottom + 34}" y2="{bottom + 34}" stroke="{MUTED}" stroke-width=".8"/>')
-    for g, lab in ((0, '∞'), (.25, '9'), (.5, '1'), (.75, '0.11'), (1, '0')):
-        o.append(f'<text x="{X(g):.1f}" y="{bottom + 51}" text-anchor="middle" fill="{MUTED}" font-size="{fs - 1}">{lab}</text>')
-    o.append(f'<text x="{X(.5):.1f}" y="{bottom + 69}" text-anchor="middle" fill="{MUTED}">{snr}</text></svg>')
-    (OUT / f'tw-sampling-{lang}{"-mobile" if mobile else ""}.svg').write_text('\n'.join(o))
+            text(L[0] - 12, base - 6, f'{name}, {res}', fs, INK, 'end')
+            text(L[1] + 44, base - 6, f'{smed:.2f}', fs, BLUE, 'end', 'font-weight="600"')
+            text(W - 6, base - 6, snr_s, fs, TEAL, 'end', 'font-weight="600"')
+    (OUT / f'tw-sampling-{lang}{"-mobile" if mobile else ""}.svg').write_text('\n'.join(o + ['</svg>']))
 
 
-for lang in TEXT:
+for lang in T:
     for mobile in (False, True):
         draw(lang, mobile)
