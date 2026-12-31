@@ -59,20 +59,60 @@ $$
 p=\sum_{a\,\text{答对}}\pi_\theta(a).
 $$
 
-把答对和答错的样本分开算：
+把这个 $p$ 代进平均更新，一步一步推。
+
+**第一步，把期望写成求和。** 模型以概率 $\pi_\theta(a)$ 输出 $a$，所以期望就是对每个 $a$ 按概率加权。judge 会出错，同一个 $a$ 的 $R$ 时而是 1、时而是 0，这里取它的平均：
+
+$$
+\mathbb E\big[R\,\nabla\log\pi_\theta(a)\big]
+=\sum_a \pi_\theta(a)\cdot(a\text{ 的平均奖励})\cdot\nabla\log\pi_\theta(a).
+$$
+
+**第二步，去掉 $\log$。** 因为 $\nabla\log\pi=\dfrac{\nabla\pi}{\pi}$，所以 $\pi\,\nabla\log\pi=\nabla\pi$，上式变成
+
+$$
+\sum_a (a\text{ 的平均奖励})\cdot\nabla\pi_\theta(a).
+$$
+
+**第三步，把答对和答错的 $a$ 分开。** 答对的 $a$ 有 $\mathrm{FN}$ 的概率被误判成 0 分，平均奖励是 $1-\mathrm{FN}$。答错的 $a$ 有 $\mathrm{FP}$ 的概率被误判成 1 分，平均奖励是 $\mathrm{FP}$。它们都不随 $a$ 变化，可以提到求和外面：
+
+$$
+\underbrace{(1-\mathrm{FN})\sum_{a\,\text{答对}}\nabla\pi_\theta(a)}_{\text{答对的样本}}
++\underbrace{\mathrm{FP}\sum_{a\,\text{答错}}\nabla\pi_\theta(a)}_{\text{答错的样本}} .
+$$
+
+**第四步，把求和换成 $p$。** 答对的概率加起来是 $p$，答错的概率加起来是 $1-p$，所以
+
+$$
+\sum_{a\,\text{答对}}\nabla\pi_\theta(a)=\nabla p,
+\qquad
+\sum_{a\,\text{答错}}\nabla\pi_\theta(a)=\nabla(1-p)=-\nabla p .
+$$
+
+**第五步，合起来。**
 
 $$
 \begin{aligned}
 \mathbb E\big[R\,\nabla\log\pi_\theta(a)\big]
-&=\underbrace{(1-\mathrm{FN})\,\nabla p}_{\text{答对的样本}}+\underbrace{\mathrm{FP}\,\nabla(1-p)}_{\text{答错的样本}}\\
+&=(1-\mathrm{FN})\,\nabla p-\mathrm{FP}\,\nabla p\\
 &=(1-\mathrm{FN}-\mathrm{FP})\,\nabla p\\
 &=\Delta\,\nabla p .
 \end{aligned}
 $$
 
-第一行用了 $\pi\,\nabla\log\pi=\nabla\pi$，所以对答对的输出求和，得到的就是 $\nabla p$。
+答错的样本前面是负号：答错的概率变大，答对的概率就变小。所以 FP 给错误答案的奖励，会抵消一部分正确答案的推动。
 
-judge 完全准确时，更新方向是 $\nabla p$。所以 judge 出错的影响，平均来看只是给更新乘了一个 $\Delta$：
+**为什么这影响的是速度？** 设学习率是 $\eta$，看参数每一步平均走多少：
+
+$$
+\text{准确的 judge：}\ \theta\leftarrow\theta+\eta\,\nabla p,
+\qquad
+\text{会出错的 judge：}\ \theta\leftarrow\theta+\eta\,\Delta\,\nabla p .
+$$
+
+$\nabla p$ 是让答对概率上升最快的方向，两种情况都沿着它走，只是每一步的长度变成了 $\Delta$ 倍。例如 $\Delta=0.7$，走 10 步大约相当于准确的 judge 走 7 步。什么时候停下来也一样：都要等到 $\nabla p=0$，也就是 $p$ 到 1、没有可以再提高的地方。
+
+所以 judge 出错的影响，平均来看就是给每一步乘了一个 $\Delta$：
 
 * **$\Delta>0$：方向不变，只是变慢。** 模型仍然朝答对的方向走，最后还是会学到全对，只是速度变成原来的 $\Delta$ 倍。
 * **FP 和 FN 的代价一样。** 更新只看两者之和，多 10% 的 FP 和多 10% 的 FN 没有区别。
@@ -86,17 +126,46 @@ $$
 A=\frac{R-\text{组内均值}}{\text{组内标准差}} .
 $$
 
-减去组内均值，作用和减去 $V$ 一样，不改变平均更新。真正的变化来自除以标准差。组足够大时，标准差接近一个常数 $s$，可以直接提出来：
+组足够大时，组内均值接近一个常数 $m$，组内标准差接近一个常数 $s$。下面先把它们代进更新，再算它们是多少。
+
+**第一步，把 $A$ 拆成两项。** $A=\dfrac{R-m}{s}$，所以
 
 $$
-\mathbb E\big[A\,\nabla\log\pi_\theta(a)\big]=\frac{\Delta}{s}\,\nabla p,
+\mathbb E\big[A\,\nabla\log\pi_\theta(a)\big]
+=\frac1s\,\mathbb E\big[R\,\nabla\log\pi_\theta(a)\big]-\frac ms\,\mathbb E\big[\nabla\log\pi_\theta(a)\big].
+$$
+
+**第二步，分别算这两项。** 第一项里的期望就是第 2 节的结果 $\Delta\,\nabla p$。第二项是 0，原因和减去 $V$ 时一样：$\mathbb E[\nabla\log\pi]=\nabla\sum_a\pi_\theta(a)=\nabla 1=0$。所以
+
+$$
+\mathbb E\big[A\,\nabla\log\pi_\theta(a)\big]=\frac{\Delta}{s}\,\nabla p .
+$$
+
+和 policy gradient 相比，只多除了一个 $s$。
+
+**第三步，算均值 $m$。** 奖励只有 0 和 1，所以均值就是得 1 分的比例。答对的占 $p$，其中 $1-\mathrm{FN}$ 得 1 分；答错的占 $1-p$，其中 $\mathrm{FP}$ 得 1 分：
+
+$$
+m=p\,(1-\mathrm{FN})+(1-p)\,\mathrm{FP}.
+$$
+
+**第四步，算标准差 $s$。** 方差等于平方的平均减去平均的平方。$R$ 只取 0 和 1，所以 $R^2=R$，平方的平均也是 $m$：
+
+$$
+s^2=\mathbb E[R^2]-\big(\mathbb E[R]\big)^2=m-m^2=m(1-m),
 \qquad
 s=\sqrt{m(1-m)} .
 $$
 
-其中 $m=p\,(1-\mathrm{FN})+(1-p)\,\mathrm{FP}$，是这组样本得 1 分的比例。
+更新仍然是一个数乘以 $\nabla p$。和第 2 节一样，只要 $\Delta>0$，方向和终点就不变，变的是每一步的长度，也就是速度。不同的是，这个数从 $\Delta$ 变成了 $\Delta/s$，而 $s$ 也受 FP 和 FN 影响。
 
-$s$ 是正数，所以只要 $\Delta>0$，方向仍然不变，最后还是会学到全对。变的是速度，因为 $s$ 本身也受 FP 和 FN 影响。把上面的公式代进去，和准确的 judge 相比，更新大小是原来的多少倍：
+judge 准确时，$\Delta=1$，$m=p$，标准差是 $s_0=\sqrt{p(1-p)}$，更新是 $\frac{1}{s_0}\nabla p$。两者相除，就是更新变成了原来的多少倍：
+
+$$
+\frac{\Delta/s}{1/s_0}=\Delta\cdot\frac{s_0}{s}.
+$$
+
+代入几个 $p$：
 
 <div class="table-scroll" role="region" aria-label="GRPO 的相对更新大小" tabindex="0">
 
@@ -108,12 +177,14 @@ $s$ 是正数，所以只要 $\Delta>0$，方向仍然不变，最后还是会�
 
 </div>
 
-例如 $p=0.9$、只有 $\mathrm{FN}=0.3$ 时，$m=0.63$，$s\approx0.48$；准确的 judge 有 $s=0.3$，所以是 $0.7\times0.3/0.48\approx0.43$ 倍。这是组很大时的结果，每组 16 个样本时，0.43 和 0.82 变成 0.49 和 0.76，趋势相同。
+例如 $p=0.9$、只有 $\mathrm{FN}=0.3$ 时，$m=0.63$，$s\approx0.48$；准确的 judge 有 $s_0=0.3$，所以是 $0.7\times0.3/0.48\approx0.43$ 倍。这是组很大时的结果，每组 16 个样本时，0.43 和 0.82 变成 0.49 和 0.76，趋势相同。
 
-Policy gradient 在这里每一格都是 0.70。GRPO 则和训练阶段有关：
+Policy gradient 在这里每一格都是 0.70。GRPO 则要看模型现在答对多少，也就是 $p$ 有多大：
 
-* **前期 FP 更拖慢训练。** 大多数输出还是错的，FP 会让很多错误输出也得 1 分。
-* **后期 FN 更拖慢训练。** 大多数输出已经对了，FN 会让很多正确输出得 0 分。准确的 judge 这时几乎全给 1 分，$s$ 很小，更新会被放大；有 FN 时 $s$ 降不下来，就没有这种放大。
+* **$p$ 小的时候，FP 更拖慢训练。** 大多数输出还是错的。准确的 judge 几乎全给 0 分，$s_0$ 很小，更新会被放大；有 FP 时，很多错误输出也得 1 分，$s$ 变大，就没有这种放大。
+* **$p$ 大的时候，FN 更拖慢训练。** 大多数输出已经对了。准确的 judge 几乎全给 1 分，$s_0$ 也很小；有 FN 时，很多正确输出得 0 分，$s$ 降不下来。
+
+训练中 $p$ 从小变大，所以前期是 FP 更慢，后期是 FN 更慢。这是从公式推出来的，第 6.1 节用实验核对，确实如此。
 
 所以 FP 和 FN 的代价在 GRPO 里不再处处相同，但不加 KL 时，它们都只影响速度，不影响终点。
 
@@ -129,7 +200,19 @@ $$
 
 $r=1$ 时，$v$ 被拉向这个样本；$r=0$ 时，被拉向样本的是 $v$ 关于 $v_{\text{old}}$ 的对称点，所以 $v$ 自己会被推远。论文里还有一个步长参数，这里取 1。
 
-对 $v$ 求导并令其为零，得到
+更新一步之后 $v$ 会到哪里？对 $v$ 求导，令其为零。第二项里 $v$ 前面是负号，所以求导后也带负号：
+
+$$
+r\,(v-u)-(1-r)\,(2v_{\text{old}}-v-u)=0 .
+$$
+
+把 $v$ 移到一边，它的系数是 $r+(1-r)=1$：
+
+$$
+v=r\,u+(1-r)(2v_{\text{old}}-u)=v_{\text{old}}+(2r-1)(u-v_{\text{old}}).
+$$
+
+这是一个样本的结果。对所有样本取平均：
 
 $$
 v^*=v_{\text{old}}+\mathbb E\big[(2r-1)(u-v_{\text{old}})\big].
@@ -139,13 +222,36 @@ $$
 
 ### 把会出错的奖励代进去
 
-在加噪后的某一点上，设来自答对样本的比例是 $q$，答对和答错样本的平均目标速度分别是 $u_{\text{对}}$ 和 $u_{\text{错}}$。答对时 $r$ 平均是 $1-\mathrm{FN}$，答错时平均是 $\mathrm{FP}$，代入后整理得到
+在加噪后的某一点上，设来自答对样本的比例是 $q$，答对和答错样本的平均目标速度分别是 $u_{\text{对}}$ 和 $u_{\text{错}}$。
+
+**第一步，把答对和答错的样本分开。** 答对时 $r$ 平均是 $1-\mathrm{FN}$，所以 $2r-1$ 平均是 $1-2\,\mathrm{FN}$。答错时 $r$ 平均是 $\mathrm{FP}$，所以 $2r-1$ 平均是 $2\,\mathrm{FP}-1$。于是
+
+$$
+v^*-v_{\text{old}}
+=\underbrace{q\,(1-2\,\mathrm{FN})(u_{\text{对}}-v_{\text{old}})}_{\text{答对的样本}}
++\underbrace{(1-q)(2\,\mathrm{FP}-1)(u_{\text{错}}-v_{\text{old}})}_{\text{答错的样本}} .
+$$
+
+**第二步，单独拿出旧模型的误差。** 旧模型如果完全准确，$v_{\text{old}}$ 就等于所有样本的平均目标速度 $\bar u=q\,u_{\text{对}}+(1-q)\,u_{\text{错}}$。实际会差一点，记作 $\varepsilon=\bar u-v_{\text{old}}$。把 $v_{\text{old}}=\bar u-\varepsilon$ 代进两个括号：
+
+$$
+\begin{aligned}
+u_{\text{对}}-v_{\text{old}}&=(1-q)(u_{\text{对}}-u_{\text{错}})+\varepsilon,\\
+u_{\text{错}}-v_{\text{old}}&=-q\,(u_{\text{对}}-u_{\text{错}})+\varepsilon .
+\end{aligned}
+$$
+
+**第三步，代回去，合并同类项。** $u_{\text{对}}-u_{\text{错}}$ 前面的系数是
+
+$$
+q(1-q)\big[(1-2\,\mathrm{FN})-(2\,\mathrm{FP}-1)\big]=2\Delta\,q(1-q).
+$$
+
+$\varepsilon$ 前面的系数是 $q(1-2\,\mathrm{FN})+(1-q)(2\,\mathrm{FP}-1)=2\bar r-1$，其中 $\bar r=q(1-\mathrm{FN})+(1-q)\mathrm{FP}$ 是这一点上的平均奖励。所以
 
 $$
 v^*-v_{\text{old}}=\underbrace{2\Delta\,q(1-q)\,(u_{\text{对}}-u_{\text{错}})}_{\text{从错的走向对的}}+\underbrace{(2\bar r-1)\,\varepsilon}_{\text{放大或修正误差}} .
 $$
-
-其中 $\bar r=q(1-\mathrm{FN})+(1-q)\mathrm{FP}$ 是这一点上的平均奖励，$\varepsilon=\mathbb E[u]-v_{\text{old}}$ 是旧模型对自己样本的拟合误差。
 
 **第一项和 policy gradient 一样，只是乘了一个 $\Delta$。** 方向不变，FP 和 FN 代价相同。
 
@@ -164,7 +270,31 @@ $$
 
 ### Policy gradient
 
-最大化 $\mathbb E[R]-\beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})$，最优解是 $\pi^*(a)\propto\pi_{\text{ref}}(a)\,e^{\mathbb E[R\mid a]/\beta}$。把答对和答错的概率相除：
+目标是最大化 $\mathbb E[R]-\beta\,\mathrm{KL}(\pi\,\|\,\pi_{\text{ref}})$，写成求和：
+
+$$
+\sum_a \pi(a)\Big[(a\text{ 的平均奖励})-\beta\log\frac{\pi(a)}{\pi_{\text{ref}}(a)}\Big].
+$$
+
+**第一步，求最优的 $\pi$。** 对每个 $\pi(a)$ 求导。因为所有概率加起来必须是 1，最优时各个 $a$ 的导数都等于同一个常数，所以
+
+$$
+(a\text{ 的平均奖励})-\beta\log\frac{\pi^*(a)}{\pi_{\text{ref}}(a)}=\text{常数}
+\quad\Longrightarrow\quad
+\pi^*(a)=\frac1Z\,\pi_{\text{ref}}(a)\,e^{(a\text{ 的平均奖励})/\beta},
+$$
+
+$Z$ 是让概率加起来等于 1 的常数。
+
+**第二步，把答对和答错的分别加起来。** 答对的平均奖励都是 $1-\mathrm{FN}$，答错的都是 $\mathrm{FP}$：
+
+$$
+p^*=\frac1Z\,p_{\text{ref}}\,e^{(1-\mathrm{FN})/\beta},
+\qquad
+1-p^*=\frac1Z\,(1-p_{\text{ref}})\,e^{\mathrm{FP}/\beta}.
+$$
+
+**第三步，两式相除。** $Z$ 消掉，指数相减正好是 $1-\mathrm{FN}-\mathrm{FP}=\Delta$：
 
 $$
 \frac{p^*}{1-p^*}=\frac{p_{\text{ref}}}{1-p_{\text{ref}}}\;e^{\Delta/\beta}.
@@ -174,22 +304,48 @@ $$
 
 ### GRPO
 
-推力变成 $\Delta/s$，终点满足
+奖励的推力在第 3 节算过，是 $\frac{\Delta}{s}\nabla p$。再算 KL 的拉力。只看答对和答错两类的概率，KL 是
+
+$$
+\mathrm{KL}=p\log\frac{p}{p_{\text{ref}}}+(1-p)\log\frac{1-p}{1-p_{\text{ref}}} .
+$$
+
+对 $p$ 求导，得到
+
+$$
+\nabla\mathrm{KL}=\left(\log\frac{p}{1-p}-\log\frac{p_{\text{ref}}}{1-p_{\text{ref}}}\right)\nabla p .
+$$
+
+终点是推力等于拉力的地方，也就是 $\frac{\Delta}{s}\nabla p=\beta\,\nabla\mathrm{KL}$。两边约掉 $\nabla p$：
 
 $$
 \frac{\Delta}{s}=\beta\left(\log\frac{p^*}{1-p^*}-\log\frac{p_{\text{ref}}}{1-p_{\text{ref}}}\right).
 $$
 
+注意 $s$ 也要用终点处的 $p^*$ 来算。
+
 第 3 节说过，后期 FN 会让 $s$ 降不下来，推力更弱，所以 **FN 让终点退得更多**。取 $p_{\text{ref}}=0.15$、$\beta=0.5$，按这个公式，$\mathrm{FN}=0.3$ 时只到 0.74，而准确的 judge 和 $\mathrm{FP}=0.3$ 时仍会学到全对。每组只有 16 个样本时，三者分别是 0.71、0.996 和 0.95，排序相同。
 
 ### NFT
 
-NFT 的 KL 是给 loss 加一项 $\beta\|v-v_{\text{ref}}\|^2$。它同样会把终点往回拉，但还带来一个新问题。加上这一项后，最优解里 $v_{\text{old}}$ 的系数是
+NFT 的 KL 是给 loss 加一项 $\beta\|v-v_{\text{ref}}\|^2$。它同样会把终点往回拉，但还带来一个新问题。和第 4 节一样求导，只多了一项 $\beta(v-v_{\text{ref}})$：
 
 $$
-\frac{2(1-\bar r)}{1+\beta},
-\qquad
-\text{它大于 1 的条件是}\quad \bar r<\frac{1-\beta}{2}.
+r\,(v-u)-(1-r)\,(2v_{\text{old}}-v-u)+\beta\,(v-v_{\text{ref}})=0 .
+$$
+
+现在 $v$ 的系数是 $1+\beta$。移项、取平均，得到
+
+$$
+v^*=\frac{2(1-\bar r)\,v_{\text{old}}+\mathbb E[(2r-1)\,u]+\beta\,v_{\text{ref}}}{1+\beta}.
+$$
+
+看 $v_{\text{old}}$ 前面的系数，它大于 1 的条件是
+
+$$
+\frac{2(1-\bar r)}{1+\beta}>1
+\quad\Longleftrightarrow\quad
+\bar r<\frac{1-\beta}{2}.
 $$
 
 系数大于 1，旧模型的误差就会一轮轮放大。组内标准化只保证每组**平均**的 $r$ 在 $\tfrac12$ 附近，不保证每个地方都是：
@@ -203,23 +359,25 @@ $$
 
 用一个小的 flow 模型在 MNIST 上验证。任务是让模型只画数字 3，画对得 1 分，再按 FP 和 FN 随机翻转奖励。一开始模型约有 15% 的概率画出 3。比较 Flow-GRPO（[Liu et al. 2025](https://arxiv.org/abs/2505.05470)）和 NFT，每组 16 个样本，都用 AdamW。
 
-不加 KL 时，两个理论预测成立：FP 和 FN 单独为 0.3 时，Flow-GRPO 和标准化的 NFT 最后仍有约 95% 以上画对；$\Delta<0$ 时则会学反，3 越画越少。下面是四个和理论不完全一样、或者更值得注意的地方。
+不加 KL 时，关于终点的两个预测成立：FP 和 FN 单独为 0.3 时，Flow-GRPO 和标准化的 NFT 最后仍有约 95% 以上画对；$\Delta<0$ 时则会学反，3 越画越少。下面是四个更值得注意的结果。
 
-### 6.1 Flow-GRPO 变慢得比理论少
+### 6.1 GRPO 前期 FP 更慢，后期 FN 更慢
 
-<div class="table-scroll" role="region" aria-label="相对速度" tabindex="0">
+第 3 节从公式推出了这个结论，这里看它是不是真的。把训练按画出 3 的比例 $p$ 分成三段，比较每一段用了多少次迭代。表里是准确 judge 的迭代数除以有错误时的迭代数，越小表示越慢：
 
-| 相对准确 judge 的速度 | 只有 $\mathrm{FP}=0.3$ | 只有 $\mathrm{FN}=0.3$ | 两者都是 0.3 |
-| :--- | ---: | ---: | ---: |
-| 理论（$\Delta$） | 0.70 | 0.70 | 0.40 |
-| Flow-GRPO 实测 | 0.91 | 0.90 | 0.46 |
-| 标准化 NFT 实测 | 0.78 | 0.79 | 0.41 |
+<div class="table-scroll" role="region" aria-label="Flow-GRPO 每个阶段的相对速度" tabindex="0">
+
+| Flow-GRPO 的阶段 | $\mathrm{FP}=0.3$ 理论 | $\mathrm{FP}=0.3$ 实测 | $\mathrm{FN}=0.3$ 理论 | $\mathrm{FN}=0.3$ 实测 |
+| :--- | ---: | ---: | ---: | ---: |
+| 前期，$p$ 从开始到 0.5 | 0.63 | 0.69 | 0.77 | 0.81 |
+| 中期，$p$ 从 0.5 到 0.8 | 0.76 | 0.88 | 0.66 | 0.76 |
+| 后期，$p$ 从 0.8 到 0.95 | 0.75 | 0.86 | 0.49 | 0.52 |
 
 </div>
 
-只有一种错误时，Flow-GRPO 只慢了约 10%，而理论是 30%。两种错误同时出现时，结果又接近理论。
+理论按每组 16 个样本计算，实测是两个种子的平均。前期 FP 更慢，后期 FN 更慢，两个种子都是这样。标准化的 NFT 在前期和中期也有同样的趋势，后期两个种子不一致，还不能下结论。
 
-一个可能的原因是 Adam。理论假设步长和梯度大小成正比，但 Adam 会除以梯度自身的大小，梯度整体乘以 $\Delta$，步长不会同比例变小。错误更多时，梯度里的噪声占了主要部分，这种补偿就变弱了。**这个解释还没有验证**，需要换成 SGD 重跑一次。
+**Adam 有没有影响？** 实测每一格都比理论快一点。一个可能的原因是 Adam：理论假设步长和梯度大小成正比，而 Adam 会除以梯度自身的大小，所以梯度变小时，步长不会同比例变小。但这里差得不多，只有两个种子，也没有用 SGD 对比过，**所以还不能确定是 Adam 的作用**。
 
 ### 6.2 FN 会让不做标准化的 NFT 崩掉
 
