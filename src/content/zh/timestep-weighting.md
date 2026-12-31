@@ -110,16 +110,22 @@ $$
 
 SNR 是这个比值的平方，所以 shift 会让 SNR 变成原来的 $1/s^2$，取 $s=k$ 正好抵消。图 2 里 $k=4$，$\sigma$ 就从 0.70 变成 0.90。
 
-再回来看 SenseNova-U1。从 1024² 到 2048²，边长变成 2 倍，它把噪声也放大到 2 倍，效果和 $s=2$ 的 shift 一样：
+现在把各个模型都按分辨率换算一遍。做法是把画面统一平均回 256²：边长是 256 的 $k$ 倍，就把 SNR 乘 $k^2$。比如 1024² 乘 16，2048² 乘 64。
 
 <figure>
-<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-dist-zh-mobile.svg" /><img src="/figures/tw-snr-dist-zh.svg" alt="两张分布图。左图横轴是单个像素的 SNR，2048² 的分布比 1024² 更偏向噪声大的一侧。右图横轴是同一块画面平均成 256² 后的 SNR，两个分布完全重合。" loading="lazy" /></picture>
-<figcaption>图 3：SenseNova-U1 在两个分辨率上的抽样分布。左：按单个像素的 SNR 看，2048² 的噪声更大。右：都平均成 256² 再看，两者完全重合。由它的训练参数算出。</figcaption>
+<picture><source media="(max-width: 560px)" srcset="/figures/tw-snr-dist-zh-mobile.svg" /><img src="/figures/tw-snr-dist-zh.svg" alt="各模型按分辨率换算后的 SNR 分布，中位数依次是：LightningDiT 256² 1.0，Sana 512² 0.44，Sana 1024² 1.8，JiT 256² 和 1024² 都是 0.2，SenseNova-U1 1024² 和 2048² 都是 0.2，HunyuanVideo-1.5 480p 0.69，Cosmos-Predict2.5 720p 0.55，MAGI-1 720p 1.6，RAE 256² 0.021。" loading="lazy" /></picture>
+<figcaption>图 3：考虑分辨率之后的抽样分布，越靠右噪声越大。虚线是换算前，也就是单个像素的 SNR；蓝色是统一平均回 256² 之后。256² 的模型不用换算，所以没有虚线。非方形的画面用面积算 k²。在 latent 上训练的模型，“单个像素”指 latent 的一个位置。相邻位置并不完全相同，实际增加的 SNR 会少于 k²，不同 VAE 之间也只能粗略比较。</figcaption>
 </figure>
 
-看起来 2048² 被推得更远，其实对画面的大致内容来说，两个分辨率练的是同样的难度。
+和图 1 对比，有三点变化：
 
-视频和高维 latent 也是同样的道理：相邻的帧很像，或者同一块画面用很多个数来表示，平均后的 SNR 都会变高，所以也要往噪声大的一端推。
+* **SenseNova-U1 其实不极端。** 图 1 里它推得最远，换算后 1024² 和 2048² 完全重合，也和 JiT 在 256² 上的分布一样。它们用的是同一套抽样分布，只是噪声跟着边长一起放大。
+* **Sana 的 1024² 比 512² 更干净。** 两个分辨率都用 $s=3$，没有跟着分辨率变，所以换算后 1024² 的 SNR 是 512² 的 4 倍。
+* **大多数模型的中位数落在 0.2 到 2 之间。** 图 1 里看起来差别很大，很大一部分只是因为训练分辨率不同。
+
+RAE 是例外。它在 256² 上训练，shift 来自 latent 的维度，按分辨率换算不会改变它的位置。
+
+视频和高维 latent 也是同样的道理：相邻的帧很像，或者同一块画面用很多个数来表示，平均后的 SNR 都会变高，所以也要往噪声大的一端推。图 3 没有算这两部分，视频模型实际的 SNR 会比图上更高。
 
 ### 往高噪声推，有没有用
 
@@ -137,7 +143,7 @@ SNR 是这个比值的平方，所以 shift 会让 SNR 变成原来的 $1/s^2$�
 
 总的训练量是固定的，噪声大的一端多抽，$\sigma$ 小的一端就少抽，推得太远，细节可能练得不够。JiT 推过头后 FID 变差，和这个解释相符，但论文没有单独验证是不是细节的问题，这里只是我的推测。
 
-SenseNova-U1 是图里最极端的一个：2048² 时，$\sigma<0.5$ 的样本只有约 0.016%。论文给出的理由就是让不同分辨率的 SNR 保持一致，没有给出推得更近或更远的对比，所以还不能说这个位置就是最好的。
+按单个像素看，SenseNova-U1 是最极端的一个：2048² 时，$\sigma<0.5$ 的样本只有约 0.016%。论文给出的理由就是让不同分辨率的 SNR 保持一致，没有给出推得更近或更远的对比，所以还不能说这个位置就是最好的。
 
 ## 参考
 
@@ -157,4 +163,4 @@ SenseNova-U1 是图里最极端的一个：2048² 时，$\sigma<0.5$ 的样本�
 
 [8] Karras et al. ["Elucidating the Design Space of Diffusion-Based Generative Models."](https://arxiv.org/abs/2206.00364) NeurIPS 2022.
 
-图 1 的参数出处：[LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118)、[SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111)、[BLIP3o](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166)、[JiT](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63)、[Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75)、[HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755)、[Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135)、[RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181)、[SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88)。SD3 和 MAGI-1 取自论文。
+图 1 的参数出处：[LightningDiT](https://github.com/hustvl/LightningDiT/blob/f315f25b6aaad600b4d8e50a8167ce06f2e957f3/transport/transport.py#L113-L118)、[SiT](https://github.com/willisma/SiT/blob/cbde832a40b153ccc79603412409da9c9b0c568c/transport/transport.py#L111)、[BLIP3o](https://github.com/JiuhaiChen/BLIP3o/blob/41b8a90094b8d934f063bad1cf8d8f1a6a82eae9/blip3o/model/language_model/blip3o_qwen.py#L147-L166)、[JiT](https://github.com/LTH14/JiT/blob/cbc743a2ada5e9762697da2c83f8c4f8379e8c17/denoiser.py#L45-L63)、[Sana](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/1024ms/Sana_1600M_img1024.yaml#L68-L75)、[HunyuanVideo-1.5](https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/60783e704160023913bee78f0b47036d393d4dfa/train.py#L751-L755)、[Cosmos-Predict2.5](https://github.com/nvidia-cosmos/cosmos-predict2.5/blob/a2c298b0a3df3778b973fe65e9e58877b292d8a7/cosmos_predict2/_src/predict2/schedulers/rectified_flow.py#L130-L135)、[RAE](https://github.com/bytetriper/RAE/blob/a4d18c4db766419cbe7cb8c02cd9f7ceb0ec9041/src/stage2/transport/transport.py#L181)、[SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1/blob/d2d9bd1426670bc46b5a344b7da4b9a888b8d6df/training/shell/train_u1/U1.5_8B.sh#L75-L88)。SD3 和 MAGI-1 取自论文。图 3 另外用到 [Sana 512² 的配置](https://github.com/NVlabs/Sana/blob/c17cebdc05be3e3475227dacfb09ba906b6d0c3c/configs/sana_config/512ms/Sana_1600M_img512.yaml#L69-L74)和 JiT 论文附录 A 的噪声倍数；HunyuanVideo-1.5 按训练脚本默认的 480p 算。
