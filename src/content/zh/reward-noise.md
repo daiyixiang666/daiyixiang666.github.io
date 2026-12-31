@@ -232,12 +232,24 @@ v^*-v_{\text{old}}
 +\underbrace{(1-q)(2\,\mathrm{FP}-1)(u_{\text{错}}-v_{\text{old}})}_{\text{答错的样本}} .
 $$
 
-**第二步，单独拿出旧模型的误差。** 旧模型如果完全准确，$v_{\text{old}}$ 就等于所有样本的平均目标速度 $\bar u=q\,u_{\text{对}}+(1-q)\,u_{\text{错}}$。实际会差一点，记作 $\varepsilon=\bar u-v_{\text{old}}$。把 $v_{\text{old}}=\bar u-\varepsilon$ 代进两个括号：
+**第二步，单独拿出旧模型的误差。** 样本是旧模型自己生成的。加噪之后，这一点上所有样本的平均目标速度是
+
+$$
+\bar u=q\,u_{\text{对}}+(1-q)\,u_{\text{错}} .
+$$
+
+一个完全准确的模型，在这一点上就应该预测 $\bar u$。旧模型是训练出来的神经网络，实际预测的 $v_{\text{old}}$ 会差一点。这个差就是旧模型的误差：
+
+$$
+\text{误差}=\bar u-v_{\text{old}}=\text{应该预测的}-\text{实际预测的}.
+$$
+
+它和 judge 无关，judge 完全准确时也存在。把 $v_{\text{old}}=\bar u-\text{误差}$ 代进两个括号：
 
 $$
 \begin{aligned}
-u_{\text{对}}-v_{\text{old}}&=(1-q)(u_{\text{对}}-u_{\text{错}})+\varepsilon,\\
-u_{\text{错}}-v_{\text{old}}&=-q\,(u_{\text{对}}-u_{\text{错}})+\varepsilon .
+u_{\text{对}}-v_{\text{old}}&=(1-q)(u_{\text{对}}-u_{\text{错}})+\text{误差},\\
+u_{\text{错}}-v_{\text{old}}&=-q\,(u_{\text{对}}-u_{\text{错}})+\text{误差} .
 \end{aligned}
 $$
 
@@ -247,18 +259,18 @@ $$
 q(1-q)\big[(1-2\,\mathrm{FN})-(2\,\mathrm{FP}-1)\big]=2\Delta\,q(1-q).
 $$
 
-$\varepsilon$ 前面的系数是 $q(1-2\,\mathrm{FN})+(1-q)(2\,\mathrm{FP}-1)=2\bar r-1$，其中 $\bar r=q(1-\mathrm{FN})+(1-q)\mathrm{FP}$ 是这一点上的平均奖励。所以
+误差前面的系数是 $q(1-2\,\mathrm{FN})+(1-q)(2\,\mathrm{FP}-1)=2\bar r-1$，其中 $\bar r=q(1-\mathrm{FN})+(1-q)\mathrm{FP}$ 是这一点上的平均奖励。所以
 
 $$
-v^*-v_{\text{old}}=\underbrace{2\Delta\,q(1-q)\,(u_{\text{对}}-u_{\text{错}})}_{\text{从错的走向对的}}+\underbrace{(2\bar r-1)\,\varepsilon}_{\text{放大或修正误差}} .
+v^*-v_{\text{old}}=\underbrace{2\Delta\,q(1-q)\,(u_{\text{对}}-u_{\text{错}})}_{\text{从错的走向对的}}+\underbrace{(2\bar r-1)\cdot\text{误差}}_{\text{修正或放大误差}} .
 $$
 
 **第一项和 policy gradient 一样，只是乘了一个 $\Delta$。** 方向不变，FP 和 FN 代价相同。
 
-**第二项是 NFT 独有的。** 旧模型完全准确时 $\varepsilon=0$，这一项不存在，但实际训练中总有误差：
+**第二项是 NFT 独有的。** 旧模型总有一点误差，它是变小还是变大，取决于平均奖励 $\bar r$。例如应该预测 1，旧模型预测了 0.9，误差是 0.1。只看第二项：
 
-* $\bar r>\tfrac12$ 时，更新朝着减小误差的方向走。
-* $\bar r<\tfrac12$ 时，更新把误差推得更大，一轮一轮累积，模型可能崩掉。
+* **$\bar r>\tfrac12$，误差变小。** $\bar r=0.8$ 时，更新是 $0.6\times0.1=0.06$，预测变成 0.96，误差只剩 0.04。
+* **$\bar r<\tfrac12$，误差变大。** $\bar r=0.35$ 时，更新是 $-0.3\times0.1=-0.03$，预测变成 0.87，误差变成 0.13。一轮一轮累积下去，模型可能崩掉。
 
 所以 **FN 比 FP 危险，因为它会压低平均奖励**。先忽略不同噪声点的差别，用整体的 $p$ 代替 $q$：$\mathrm{FN}=0.3$ 时 $\bar r=0.7p$，要到 $p>0.71$ 才离开危险区；$\mathrm{FP}=0.3$ 时 $\bar r=0.3+0.7p$，$p>0.29$ 就离开了。
 
